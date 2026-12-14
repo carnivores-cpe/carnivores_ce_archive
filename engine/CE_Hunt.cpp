@@ -2275,6 +2275,43 @@ void ProcessGame()
 int PASCAL WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance,
 			       LPSTR lpszCmdLine, int nCmdShow)
 {
+	char exePath[MAX_PATH];
+    DWORD pathLength = GetModuleFileNameA(NULL, exePath, MAX_PATH);
+    
+    if (pathLength == 0 || pathLength >= MAX_PATH)
+    {
+        MessageBoxA(NULL,
+            "Nao foi possivel localizar a pasta do executavel.",
+            "Carnivores CE",
+            MB_OK | MB_ICONERROR);
+        return 1;
+    }
+    
+    // Localiza a ultima barra do caminho do executavel.
+    char* lastSlash = strrchr(exePath, '\\');
+    
+    if (lastSlash == NULL)
+    {
+        MessageBoxA(NULL,
+            "Nao foi possivel determinar a pasta do executavel.",
+            "Carnivores CE",
+            MB_OK | MB_ICONERROR);
+        return 1;
+    }
+    
+    // Remove o nome Carnivores.exe, mantendo somente a pasta.
+    *lastSlash = '\0';
+    
+    // Define a pasta do executavel como diretorio de trabalho.
+    if (!SetCurrentDirectoryA(exePath))
+    {
+        MessageBoxA(NULL,
+            "Nao foi possivel definir a pasta de trabalho do jogo.",
+            "Carnivores CE",
+            MB_OK | MB_ICONERROR);
+        return 1;
+    }
+
     MSG msg;	
 	
 	hInst = hInstance;    
@@ -2282,13 +2319,25 @@ int PASCAL WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance,
 	   
 	CreateMainWindow();            
 	
+	PrintLog("[DIAG] Init3DHardware: entering\n");
 	Init3DHardware();
-	InitEngine();    	
-	InitAudioSystem(hwndMain, hlog, OptSound);	
-	InitSoundEngine(); //Init secondary sound engine
-	InitNetwork(); //YAY!
+	PrintLog("[DIAG] Init3DHardware: returned\n");
+	PrintLog("[DIAG] InitEngine: entering\n");
+	InitEngine();
+	PrintLog("[DIAG] InitEngine: returned\n");    	
+	PrintLog("[DIAG] InitAudioSystem: entering\n");
+	InitAudioSystem(hwndMain, hlog, OptSound);
+	PrintLog("[DIAG] InitAudioSystem: returned\n");	
+	PrintLog("[DIAG] InitSoundEngine: entering\n");
+	InitSoundEngine();
+	PrintLog("[DIAG] InitSoundEngine: returned\n"); //Init secondary sound engine
+	PrintLog("[DIAG] InitNetwork: entering\n");
+	InitNetwork();
+	PrintLog("[DIAG] InitNetwork: returned\n"); //YAY!
 
-	StartLoading();    
+	PrintLog("[DIAG] StartLoading: entering\n");
+	StartLoading();
+	PrintLog("[DIAG] StartLoading: returned\n");    
 	PrintLoad("Loading...");
     
 	PrintLog("== Loading resources ==\n");
@@ -2350,7 +2399,9 @@ int PASCAL WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance,
 	PrintLog(" Done.\n");
     
 	PrintLoad("Loading area...");
+	PrintLog("[DIAG] LoadResources: entering\n");
 	LoadResources();
+	PrintLog("[DIAG] LoadResources: returned\n");
 
 	PrintLoad("Starting game...");
 	PrintLog("Loading area: Done.\n");	

@@ -68,11 +68,11 @@ void SetAmbient(int, short int*, int);
 void SetAmbient3d(int, short int*, float, float, float);
 void SetAmbient3d(int, short int*, float, float, float, int);
 // void InitAudioSystem(HWND);
-void InitAudioSystem(HWND, HANDLE); // alacn
+void WINAPI InitAudioSystem(HWND, HANDLE); // alacn
 
 int  ProcessAudio( void );
 void AudioSetCameraPosition( float, float, float,  float, float);
-void AudioStop();
+void WINAPI AudioStop();
 
 
 

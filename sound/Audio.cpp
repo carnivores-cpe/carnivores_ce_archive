@@ -25,9 +25,17 @@ void Audio_MixAmbient3d();
 
 DWORD WINAPI ProcessAudioThread (LPVOID ptr)
 {
+    PrintLog("[DIAG][AUDIO] ProcessAudioThread: entered\n");
    for (;;) {
     if (iSoundActive)
-       ProcessAudio();
+
+    {
+        static LONG diagFirstProcessAudio = 0;
+        if (InterlockedCompareExchange(&diagFirstProcessAudio, 1, 0) == 0)
+            PrintLog("[DIAG][AUDIO] ProcessAudio: first call\n");
+        ProcessAudio();
+        PrintLog("[DIAG][AUDIO] ProcessAudio: returned\n");
+    }
     Sleep(70);
    }
    return 0;
@@ -229,8 +237,23 @@ SKIPSECONDARY:
    FillMemory( channel, sizeof( CHANNEL )*MAX_CHANNEL, 0 );
    ambient.iLength = 0;
 
+   PrintLog("[DIAG][AUDIO] CreateThread: entering\n");
+   SetLastError(0);
    hAudioThread = CreateThread(NULL, 0, ProcessAudioThread, NULL, 0, &AudioTId);
-   SetThreadPriority(hAudioThread, THREAD_PRIORITY_HIGHEST);
+   if (hAudioThread == NULL)
+   {
+       DWORD diagThreadError = GetLastError();
+       wsprintf(logtt, "[DIAG][AUDIO] CreateThread FAILED, GetLastError=%lu\n", diagThreadError);
+       PrintLog(logtt);
+   }
+   else
+   {
+       wsprintf(logtt, "[DIAG][AUDIO] CreateThread OK, thread ID=%lu\n", AudioTId);
+       PrintLog(logtt);
+       BOOL diagPriorityResult = SetThreadPriority(hAudioThread, THREAD_PRIORITY_HIGHEST);
+       wsprintf(logtt, "[DIAG][AUDIO] SetThreadPriority result=%d, error=%lu\n", (int)diagPriorityResult, GetLastError());
+       PrintLog(logtt);
+   }
 
    PrintLog("Direct Sound activated.\n");
    return 1;
@@ -238,7 +261,7 @@ SKIPSECONDARY:
 
 
 // void InitAudioSystem(HWND hw)
-void InitAudioSystem(HWND hw, HANDLE log) // alacn
+void WINAPI InitAudioSystem(HWND hw, HANDLE log) // alacn
 {
 	// alacn ->
 	hlog = log;
@@ -257,12 +280,20 @@ void InitAudioSystem(HWND hw, HANDLE log) // alacn
    wf.nBlockAlign     = 4;
    wf.wBitsPerSample  = 16;
    wf.cbSize          = 0;
-   if( !InitDirectSound( hwndApp ) )
-      PrintLog("Sound System failed\n");
+   PrintLog("[DIAG][AUDIO] InitAudioSystem: entering\n");
+   int diagInitSoundResult = InitDirectSound(hwndApp);
+   if (!diagInitSoundResult)
+   {
+       PrintLog("Sound System failed\n");
+       PrintLog("[DIAG][AUDIO] InitDirectSound returned failure\n");
+   }
+   else
+       PrintLog("[DIAG][AUDIO] InitDirectSound returned success\n");
+   PrintLog("[DIAG][AUDIO] InitAudioSystem: returning\n");
 }
 
 
-void AudioStop()
+void WINAPI AudioStop()
 {
   if(!iSoundActive) return; // alacn
   lpdsWork->Stop(); // alacn
@@ -386,7 +417,7 @@ BOOL CALLBACK EnumerateSoundDevice( GUID* lpGuid, LPSTR lpstrDescription, LPSTR 
 }
 
 
-void Audio_Shutdown()
+void WINAPI Audio_Shutdown()
 {
    if (!iSoundActive) return;
    lpdsWork->Stop();
@@ -399,7 +430,7 @@ void Audio_Shutdown()
    // <- alacn
 }
 
-void Audio_Restore()
+void WINAPI Audio_Restore()
 {
    if (!iSoundActive) return;
    

@@ -33,7 +33,10 @@ int zs;
 */
 void Init3DHardware(void)
 {
-    d3d = Direct3DCreate9(D3D_SDK_VERSION);    // create the Direct3D interface
+    PrintLog("[DIAG][DX9] Direct3DCreate9 called\n");
+    d3d = Direct3DCreate9(D3D_SDK_VERSION);
+    if (d3d == NULL) { PrintLog("[DIAG][DX9] ERROR: Direct3DCreate9 returned NULL\n"); }
+    else { PrintLog("[DIAG][DX9] Direct3DCreate9 returned a valid interface\n"); }    // create the Direct3D interface
 
     ZeroMemory(&d3dpp, sizeof(d3dpp));    // clear out the struct for use
     d3dpp.Windowed = FALSE;    // program windowed, not fullscreen

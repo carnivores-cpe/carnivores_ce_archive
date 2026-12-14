@@ -1,8 +1,8 @@
-Carnivores 2 ADP Soft video driver. Build ADPv2.14.102. Apr 18 2009.
+ Build ADPv2.14.112.4. Dec 14 2026
 Creating main window...Ok.
-
-==Init Direct Draw==
-DirectDrawCreate: Ok
-Direct Draw activated.
-
+[DIAG] Init3DHardware: entering
+[DIAG][DX9] Direct3DCreate9 called
+[DIAG][DX9] Direct3DCreate9 returned a valid interface
+[DIAG] Init3DHardware: returned
+[DIAG] InitEngine: entering
 ABNORMAL_HALT: Can't open resources file _res.txt
