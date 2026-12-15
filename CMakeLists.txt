@@ -24,7 +24,17 @@ endif()
 option(CARN_GLES "OpenGL ES 3.0 renderer" ${CARN_GLES_DEFAULT})
 if(CARN_GLES)
     add_compile_definitions(CARN_GLES)
-    find_library(CARN_GL_LIB NAMES GLESv3 GLESv2 REQUIRED)
+    find_library(CARN_GL_LIB NAMES GLESv3 GLESv2)
+    if(NOT CARN_GL_LIB AND DEFINED CARN_SYSROOT)
+        find_library(CARN_GL_LIB NAMES GLESv3 GLESv2
+            PATHS ${CARN_SYSROOT}/usr/lib/aarch64-linux-gnu NO_DEFAULT_PATH)
+    endif()
+    if(NOT CARN_GL_LIB)
+        message(FATAL_ERROR
+            "libGLESv2 not found. For cross builds, download the ARM64 "
+            "dev packages into a sysroot (see README-R36H.md / build-r36.sh) "
+            "and pass -DCARN_SYSROOT=<sysroot>.")
+    endif()
 else()
     set(CARN_GL_LIB GL)
 endif()
@@ -59,6 +69,9 @@ target_include_directories(carnivores_gl PRIVATE
     platform/linux/compat
     platform/linux/third_party
     ${SDL2_INCLUDE_DIRS})
+if(DEFINED CARN_SYSROOT)
+    target_include_directories(carnivores_gl PRIVATE ${CARN_SYSROOT}/usr/include)
+endif()
 target_link_libraries(carnivores_gl PRIVATE ${SDL2_LIBRARIES} ${CARN_GL_LIB} pthread dl m)
 target_compile_options(carnivores_gl PRIVATE
     -fpermissive -Wno-unknown-pragmas -w)
@@ -83,6 +96,9 @@ target_include_directories(CarnivoresMenu PRIVATE
     platform/linux/compat
     platform/linux/third_party
     ${SDL2_INCLUDE_DIRS})
+if(DEFINED CARN_SYSROOT)
+    target_include_directories(CarnivoresMenu PRIVATE ${CARN_SYSROOT}/usr/include)
+endif()
 target_link_libraries(CarnivoresMenu PRIVATE ${SDL2_LIBRARIES} ${CARN_GL_LIB} pthread dl m)
 # The menu's audio loader dlopens A_SOFT and resolves symbols from the
 # executable itself (native OpenAL backend) via RTLD_DEFAULT.

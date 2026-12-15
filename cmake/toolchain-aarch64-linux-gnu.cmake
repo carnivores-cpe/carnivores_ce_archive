@@ -14,6 +14,9 @@ set(CMAKE_SYSTEM_PROCESSOR aarch64)
 
 set(CMAKE_C_COMPILER aarch64-linux-gnu-gcc)
 set(CMAKE_CXX_COMPILER aarch64-linux-gnu-g++)
+# Needed so find_library searches <sysroot>/usr/lib/aarch64-linux-gnu
+# (without it, multiarch library dirs are not searched at all).
+set(CMAKE_LIBRARY_ARCHITECTURE aarch64-linux-gnu)
 
 if(CARN_SYSROOT)
     list(APPEND CMAKE_FIND_ROOT_PATH ${CARN_SYSROOT})

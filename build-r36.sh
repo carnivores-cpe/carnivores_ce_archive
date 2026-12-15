@@ -47,12 +47,16 @@ if [ ! -e "$SYSLIB/libSDL2.so" ]; then
         apt-get download \
             libsdl2-2.0-0:arm64 libsdl2-dev:arm64 \
             libgles2-mesa-dev:arm64 libgles2:arm64 \
+            libgl1-mesa-dev:arm64 libegl1-mesa-dev:arm64 \
             libegl1:arm64 libgbm1:arm64 libdrm2:arm64 libopenal1:arm64
         for f in *.deb; do dpkg-deb -x "$f" .; done
         rm -f ./*.deb
     )
 fi
 [ -e "$SYSLIB/libSDL2.so" ] || die "libSDL2 do sysroot nao encontrada em $SYSLIB"
+[ -e "$SYSLIB/libGLESv2.so" ] || die "libGLESv2 nao encontrada em $SYSLIB (pacote libgles2-mesa-dev:arm64 falhou?)"
+[ -e "$SYSROOT/usr/include/GLES3/gl3.h" ] || die "GLES3/gl3.h nao encontrado em $SYSROOT/usr/include (headers do libgles2-mesa-dev:arm64)"
+log "Sysroot ARM64 OK ($SYSROOT)"
 
 # ---------------------------------------------------------------- build
 log "Compilando para ARM64 (CARN_GLES ativo)..."
