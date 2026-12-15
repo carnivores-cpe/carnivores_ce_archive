@@ -41,7 +41,7 @@ command -v cmake >/dev/null || die "cmake nao encontrado; instale com: sudo apt 
 # ---------------------------------------------------------------- sysroot
 SYSLIB="$SYSROOT/usr/lib/aarch64-linux-gnu"
 need_download=1
-[ -e "$SYSLIB/libSDL2.so" ] && [ -e "$SYSLIB/libpulse.so.0" ] && [ -e "$SYSROOT/usr/include/GLES3/gl3.h" ] && need_download=0
+[ -e "$SYSLIB/libSDL2.so" ] && [ -e "$SYSLIB/libpulse.so.0" ] && [ -e "$SYSLIB/libffi.so.8" ] && [ -e "$SYSROOT/usr/include/GLES3/gl3.h" ] && need_download=0
 if [ "$need_download" = 1 ]; then
     log "Baixando bibliotecas ARM64 para $SYSROOT ..."
     mkdir -p "$SYSROOT"
@@ -56,6 +56,8 @@ if [ "$need_download" = 1 ]; then
             libxss1:arm64 libwayland-client0:arm64 libwayland-cursor0:arm64 \
             libwayland-egl1:arm64 libxkbcommon0:arm64 libdecor-0-0:arm64 \
             libdbus-1-3:arm64 libasound2t64:arm64 libasound2:arm64 \
+            libffi8:arm64 libx11-6:arm64 libxext6:arm64 libxfixes3:arm64 \
+            libxrender1:arm64 libxcb1:arm64 \
             libgles2:arm64 libgles2-mesa-dev:arm64 libgles-dev:arm64 \
             libgl1-mesa-dev:arm64 libegl1-mesa-dev:arm64 libgl-dev:arm64; do
             apt-get download "$pkg" || echo "AVISO: pacote $pkg nao baixado (seguindo)"
@@ -124,15 +126,32 @@ cp "$BUILD_DIR/carnivores_gl" "$BUILD_DIR/CarnivoresMenu" "$OUT_DIR/"
 # Bundled runtime libs (used via LD_LIBRARY_PATH in the launcher).
 # SD cards (FAT32/exFAT) do NOT support symlinks, so libs are copied
 # dereferenced (real file content) under their SONAME names.
-# The device's own libdrm/libgbm/GPU drivers are still required.
-for soname in libSDL2-2.0.so.0 libopenal.so.1 libpulse.so.0 \
-              libXcursor.so.1 libXi.so.6 libXrandr.so.2 libXss.so.1 \
-              libwayland-client.so.0 libwayland-cursor.so.0 libwayland-egl.so.1 \
-              libxkbcommon.so.0 libdecor-0.so.0 libasound.so.2; do
-    if [ -e "$SYSLIB/$soname" ]; then
+# The full DT_NEEDED closure of libSDL2/libopenal is walked so
+# transitive deps (e.g. libpulsecommon-*.so of libpulse) are bundled
+# too. System/GPU driver libs stay out: libc, libstdc++ (static),
+# libdrm/libgbm/EGL/GLES (device GPU stack must provide those).
+READELF="$(command -v aarch64-linux-gnu-readelf || command -v readelf || true)"
+declare -A seen_lib=()
+queue="libSDL2-2.0.so.0 libopenal.so.1"
+while [ -n "$queue" ]; do
+    next=""
+    for soname in $queue; do
+        case "$soname" in
+            libc.so.*|libm.so.*|libdl.so.*|libpthread.so.*|librt.so.*|ld-linux*.so*|libgcc_s.so.*|libstdc++.so.*) continue ;;
+            libdrm.so.*|libgbm.so.*|libEGL.so.*|libGLESv*.so.*) continue ;;
+        esac
+        [ -n "${seen_lib[$soname]:-}" ] && continue
+        seen_lib[$soname]=1
+        [ -e "$SYSLIB/$soname" ] || continue
         cp -L "$SYSLIB/$soname" "$OUT_DIR/lib/$soname" || true
-    fi
+        if [ -n "$READELF" ]; then
+            deps="$($READELF -d "$SYSLIB/$soname" 2>/dev/null | sed -n 's/.*(NEEDED).*\[\(.*\)\]/\1/p' | tr '\n' ' ')"
+            next="$next $deps"
+        fi
+    done
+    queue="$next"
 done
+log "Libs empacotadas ($(ls "$OUT_DIR/lib" | wc -l) arquivos)"
 
 log "Copiando HUNTDAT ($HUNTDAT_SRC)..."
 command -v rsync >/dev/null 2>&1 && RSYNC="rsync -aL" || RSYNC="cp -aL"

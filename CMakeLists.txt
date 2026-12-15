@@ -85,7 +85,8 @@ if(DEFINED CARN_SYSROOT)
     # libraries provide them at runtime).
     target_link_options(carnivores_gl PRIVATE
         -Wl,--allow-shlib-undefined
-        -Wl,-rpath-link,${CARN_SYSROOT}/usr/lib/aarch64-linux-gnu)
+        -Wl,-rpath-link,${CARN_SYSROOT}/usr/lib/aarch64-linux-gnu
+        -static-libgcc -static-libstdc++)
 endif()
 target_link_libraries(carnivores_gl PRIVATE ${SDL2_LIBRARIES} ${CARN_GL_LIB} pthread dl m)
 target_compile_options(carnivores_gl PRIVATE
@@ -119,7 +120,8 @@ if(DEFINED CARN_SYSROOT)
         ${CARN_SYSROOT}/usr/lib/aarch64-linux-gnu)
     target_link_options(CarnivoresMenu PRIVATE
         -Wl,--allow-shlib-undefined
-        -Wl,-rpath-link,${CARN_SYSROOT}/usr/lib/aarch64-linux-gnu)
+        -Wl,-rpath-link,${CARN_SYSROOT}/usr/lib/aarch64-linux-gnu
+        -static-libgcc -static-libstdc++)
 endif()
 target_link_libraries(CarnivoresMenu PRIVATE ${SDL2_LIBRARIES} ${CARN_GL_LIB} pthread dl m)
 # The menu's audio loader dlopens A_SOFT and resolves symbols from the
