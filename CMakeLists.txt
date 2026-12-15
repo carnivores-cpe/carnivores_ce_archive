@@ -75,6 +75,10 @@ if(DEFINED CARN_SYSROOT)
     target_include_directories(carnivores_gl PRIVATE
         ${CARN_SYSROOT}/usr/include
         ${CARN_SYSROOT}/usr/include/aarch64-linux-gnu)
+    # Linker search path (find_library roots don't add -L by
+    # themselves, and pkg-config may drop the sysroot -L).
+    target_link_directories(carnivores_gl PRIVATE
+        ${CARN_SYSROOT}/usr/lib/aarch64-linux-gnu)
 endif()
 target_link_libraries(carnivores_gl PRIVATE ${SDL2_LIBRARIES} ${CARN_GL_LIB} pthread dl m)
 target_compile_options(carnivores_gl PRIVATE
@@ -104,6 +108,8 @@ if(DEFINED CARN_SYSROOT)
     target_include_directories(CarnivoresMenu PRIVATE
         ${CARN_SYSROOT}/usr/include
         ${CARN_SYSROOT}/usr/include/aarch64-linux-gnu)
+    target_link_directories(CarnivoresMenu PRIVATE
+        ${CARN_SYSROOT}/usr/lib/aarch64-linux-gnu)
 endif()
 target_link_libraries(CarnivoresMenu PRIVATE ${SDL2_LIBRARIES} ${CARN_GL_LIB} pthread dl m)
 # The menu's audio loader dlopens A_SOFT and resolves symbols from the
