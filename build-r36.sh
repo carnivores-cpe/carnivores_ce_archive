@@ -142,16 +142,25 @@ while [ -n "$queue" ]; do
         esac
         [ -n "${seen_lib[$soname]:-}" ] && continue
         seen_lib[$soname]=1
-        [ -e "$SYSLIB/$soname" ] || continue
-        cp -L "$SYSLIB/$soname" "$OUT_DIR/lib/$soname" || true
+        src="$SYSLIB/$soname"
+        if [ ! -e "$src" ]; then
+            # Some libs live in subdirs (e.g. pulseaudio/libpulsecommon-*.so)
+            src="$(find "$SYSLIB" -maxdepth 2 -name "$soname" 2>/dev/null | head -1)"
+        fi
+        if [ -z "$src" ] || [ ! -e "$src" ]; then
+            echo "AVISO: dependencia $soname nao encontrada no sysroot"
+            continue
+        fi
+        cp -L "$src" "$OUT_DIR/lib/$soname" || true
         if [ -n "$READELF" ]; then
-            deps="$($READELF -d "$SYSLIB/$soname" 2>/dev/null | sed -n 's/.*(NEEDED).*\[\(.*\)\]/\1/p' | tr '\n' ' ')"
+            deps="$($READELF -d "$src" 2>/dev/null | sed -n 's/.*(NEEDED).*\[\(.*\)\]/\1/p' | tr '\n' ' ')"
             next="$next $deps"
         fi
     done
     queue="$next"
 done
-log "Libs empacotadas ($(ls "$OUT_DIR/lib" | wc -l) arquivos)"
+log "Libs empacotadas ($(ls "$OUT_DIR/lib" | wc -l) arquivos):"
+ls "$OUT_DIR/lib" | sed 's/^/    /'
 
 log "Copiando HUNTDAT ($HUNTDAT_SRC)..."
 command -v rsync >/dev/null 2>&1 && RSYNC="rsync -aL" || RSYNC="cp -aL"
