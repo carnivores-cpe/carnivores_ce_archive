@@ -7294,10 +7294,10 @@ top:
 				float k = (20000.f + cptr->BloodTTime) / 90000.f;
 				if (k>1.5) k = 1.5;
 				cptr->BloodTime+=(int)((float)TimeDt * k);
-				if (cptr->BloodTime>600) {
+				if (cptr->BloodTime>1800) { // sparser trail: roughly one print per second of flight
 					cptr->BloodTime=rRand(228);
 					AddBloodTrail(cptr);
-					if (rRand(128) > 96) AddBloodTrail(cptr);
+					
 				}
 			}
 

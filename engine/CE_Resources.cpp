@@ -1624,7 +1624,7 @@ void ReInitGame()
 		   // previous hunt's value when DoubleAmmo was off (spare
 		   // magazines "refilled" between hunts / after toggling
 		   // the option in the pre-game menu).
-		   AmmoMag[w] = DoubleAmmo ? 2 : 0;
+		   AmmoMag[w] = DoubleAmmo ? 1 : 0; // one spare mag = double total ammo
 		   if (TargetWeapon==-1) TargetWeapon=w;
 		}
 

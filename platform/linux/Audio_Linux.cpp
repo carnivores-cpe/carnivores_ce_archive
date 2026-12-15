@@ -11,6 +11,7 @@
 #include "windows.h"
 #undef fopen
 #include <cstdlib>
+#include <time.h>
 
 #include <map>
 #include <string>
@@ -100,8 +101,17 @@ static ALCdevice* g_dev = nullptr;
 static ALCcontext* g_ctx = nullptr;
 static bool g_audioActive = false;
 
-static const int MAX_CHANNEL = 16;
+static const int MAX_CHANNEL = 32;
 static ALuint g_voiceSources[MAX_CHANNEL];
+static double g_srcStart[MAX_CHANNEL];
+static float g_srcGain[MAX_CHANNEL];
+
+static double mono_now()
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return ts.tv_sec + ts.tv_nsec * 1e-9;
+}
 static ALuint g_ambientSource = 0;
 static ALuint g_ambient3dSource = 0;
 static ALuint g_allSources[MAX_CHANNEL + 2];
@@ -418,25 +428,49 @@ void WINAPI AddVoice3dv(int length, short int* lpdata, float cx, float cy, float
     ALuint buf = get_buffer(lpdata, length);
     if (!buf) { pthread_mutex_unlock(&g_audioMutex); return; }
 
-    /* Find a free source (or steal the first slot). */
-    ALuint src = 0;
-    for (int i = 0; i < MAX_CHANNEL; i++) {
-        ALint state = 0;
-        p_alGetSourcei(g_voiceSources[i], AL_SOURCE_STATE, &state);
-        if (state != AL_PLAYING) { src = g_voiceSources[i]; break; }
-    }
-    if (!src) src = g_voiceSources[0];
-
     float gain = (vol / 256.0f) * 0.70f;
     bool is2d = (cx == 0.0f && cy == 0.0f && cz == 0.0f);
     float dist = -1.0f;
+    if (!is2d) {
+        float dx = cx - g_camX, dy = cy - g_camY, dz = cz - g_camZ;
+        dist = sqrtf(dx * dx + dy * dy + dz * dz);
+        gain *= dist_attenuation(dist);
+    }
+
+    /* Pick a voice source: first free one; when saturated steal
+     * the quietest source running for a while - never a just-
+     * started one, so rapid gunfire is not cut off a frame later
+     * by ambient dino chatter (noisy pool contention). */
+    ALuint src = 0;
+    int srcIdx = -1;
+    for (int i = 0; i < MAX_CHANNEL; i++) {
+        ALint state = 0;
+        p_alGetSourcei(g_voiceSources[i], AL_SOURCE_STATE, &state);
+        if (state != AL_PLAYING) { src = g_voiceSources[i]; srcIdx = i; break; }
+    }
+    if (!src) {
+        double now = mono_now();
+        float bestGain = 1e30f;
+        for (int i = 0; i < MAX_CHANNEL; i++) {
+            if (now - g_srcStart[i] > 0.12 && g_srcGain[i] < bestGain) {
+                bestGain = g_srcGain[i];
+                srcIdx = i;
+            }
+        }
+        if (srcIdx < 0) {
+            double oldest = 1e30;
+            for (int i = 0; i < MAX_CHANNEL; i++)
+                if (g_srcStart[i] < oldest) { oldest = g_srcStart[i]; srcIdx = i; }
+        }
+        src = g_voiceSources[srcIdx];
+    }
+    g_srcStart[srcIdx] = mono_now();
+    g_srcGain[srcIdx] = gain;
+
     if (is2d) {
         p_alSourcei(src, AL_SOURCE_RELATIVE, AL_TRUE);
         p_alSource3f(src, AL_POSITION, 0, 0, 0);
     } else {
-        float dx = cx - g_camX, dy = cy - g_camY, dz = cz - g_camZ;
-        dist = sqrtf(dx * dx + dy * dy + dz * dz);
-        gain *= dist_attenuation(dist);
         p_alSourcei(src, AL_SOURCE_RELATIVE, 0 /*AL_FALSE*/);
         p_alSource3f(src, AL_POSITION, cx, cy, cz);
     }
@@ -446,8 +480,8 @@ void WINAPI AddVoice3dv(int length, short int* lpdata, float cx, float cy, float
         static long dbgTotal = 0;
         if (dbgLeft < 0) {
             bool on = getenv("CARN_DEBUG_AUDIO") != nullptr;
-            dbgLeft = on ? 80 : 0;
-            dbg2dLeft = on ? 40 : 0;
+            dbgLeft = on ? 100000 : 0;
+            dbg2dLeft = on ? 100000 : 0;
         }
         dbgTotal++;
         bool wantLog = false;
@@ -466,7 +500,7 @@ void WINAPI AddVoice3dv(int length, short int* lpdata, float cx, float cy, float
     p_alSourcePlay(src);
     {
         static int dbgStateLeft = -1;
-        if (dbgStateLeft < 0) dbgStateLeft = getenv("CARN_DEBUG_AUDIO") ? 40 : 0;
+        if (dbgStateLeft < 0) dbgStateLeft = getenv("CARN_DEBUG_AUDIO") ? 100000 : 0;
         if (dbgStateLeft > 0) {
             dbgStateLeft--;
             ALint st = 0;

@@ -443,6 +443,7 @@ void DrawScene()
    sb = (float)sin(CameraBeta);   
    
    RenderGround();
+   DrawBloodTrail();
    RenderModelsList();
 
    Render3DHardwarePosts();
@@ -2516,7 +2517,6 @@ void ProcessGame()
 	if (DEBUG) ShotsLeft[CurrentWeapon] = WeapInfo[CurrentWeapon].Shots-1;
     
 	DrawScene();  
-	DrawBloodTrail();
 
 	if (!TrophyMode)
      if (MapMode) DrawHMap();

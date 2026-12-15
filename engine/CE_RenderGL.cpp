@@ -1402,6 +1402,42 @@ void DrawCircle(int x, int y, int r)
 		}
 }
 
+// Ground blood decals left by wounded fleeing dinos: flat
+// depth-tested discs on the terrain (ported from the D3D
+// renderer's trail drawing). Drawn after the terrain and before
+// the models (see DrawScene), so nearer geometry occludes them
+// via the depth test instead of showing through.
+void DrawBloodTrail()
+{
+	if (!BloodTrail.Count) return;
+	DxFlushBatch();
+	glEnable(GL_BLEND);
+	glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+	glDepthMask(GL_FALSE);
+	glBegin(GL_TRIANGLES);
+	for (int b=0; b<BloodTrail.Count; b++) {
+		const Vector3d& p = BloodTrail.Trail[b].pos;
+		float dx = p.x - CameraX, dy = p.y - CameraY, dz = p.z - CameraZ;
+		float dist = sqrtf(dx*dx + dy*dy + dz*dz);
+		if (dist > 30000.f) continue;
+		int A1 = (int)(0xE0 * BloodTrail.Trail[b].LTime / 20000);
+		if (A1>0xE0) A1=0xE0;
+		if (A1<=0) continue;
+		float alpha = (A1/224.f) * 0.85f;
+		glColor4f(0.30f, 0.02f, 0.02f, alpha);
+		const float R = 13.f;
+		for (int s=0; s<8; s++) {
+			float a0 = s * 0.78539816f, a1 = a0 + 0.78539816f;
+			glVertex3f(p.x, p.y, p.z);
+			glVertex3f(p.x + cosf(a0)*R, p.y, p.z + sinf(a0)*R);
+			glVertex3f(p.x + cosf(a1)*R, p.y, p.z + sinf(a1)*R);
+		}
+	}
+	glEnd();
+	glDepthMask(GL_TRUE);
+	glDisable(GL_BLEND);
+}
+
 void DrawHMap()
 {
 	// Weapon drawn: no map at all - neither frame nor markers.

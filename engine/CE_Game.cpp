@@ -919,57 +919,6 @@ void AddBloodTrail(TCharacter *cptr)
 	BloodTrail.Count++;
 }
 
-// Ground blood decals left by wounded fleeing dinos. Ported from
-// the D3D renderer's trail drawing (CE_RenderD3D.cpp) into common
-// code: projected discs blended into the video buffer, subtle and
-// fading with LTime. Works for both the software frame buffer and
-// the GL renderer's DIB overlay.
-void DrawBloodTrail()
-{
-	if (!lpVideoBuf || !BloodTrail.Count) return;
-	for (int b=0; b<BloodTrail.Count; b++) {
-		Vector3d rpos = BloodTrail.Trail[b].pos;
-		int A1 = (int)(0xE0 * BloodTrail.Trail[b].LTime / 20000);
-		if (A1>0xE0) A1=0xE0;
-		if (A1<=0) continue;
-		rpos.x -= CameraX;
-		rpos.y -= CameraY;
-		rpos.z -= CameraZ;
-		rpos = RotateVector(rpos);
-		if (rpos.z > -64) continue;
-		if (fabs(rpos.x) > -rpos.z) continue;
-		if (fabs(rpos.y) > -rpos.z) continue;
-
-		float sx = VideoCX - (int)(CameraW * rpos.x / rpos.z * 16) / 16.f;
-		float sy = VideoCY + (int)(CameraH * rpos.y / rpos.z * 16) / 16.f;
-		int R = (int)(-12 * CameraW * 0.64f / rpos.z);
-		if (R < 1) R = 1;
-		if (R > 7) R = 7;
-		int cxp = (int)sx, cyp = (int)sy;
-		int a = A1; // 0..224 blend toward dark blood red
-		for (int dy=-R; dy<=R; dy++) {
-			int py = cyp + dy;
-			if (py < 0 || py >= WinH) continue;
-			int row = R*R - dy*dy;
-			if (row < 0) continue;
-			int dxm = (int)sqrt((float)row);
-			for (int dx=-dxm; dx<=dxm; dx++) {
-				int px = cxp + dx;
-				if (px < 0 || px >= WinW) continue;
-				WORD* dst = (WORD*)lpVideoBuf + py * 1024 + px; // DIB pitch is 1024 in both renderers
-				WORD C = *dst;
-				int r = (C >> 10) & 31, g = (C >> 5) & 31, bl = C & 31;
-				r = (r * (255 - a) + 18 * a) / 255;
-				g = (g * (255 - a) + 2 * a) / 255;
-				bl = (bl * (255 - a) + 2 * a) / 255;
-				*dst = (WORD)((r << 10) | (g << 5) | bl);
-			}
-		}
-	}
-}
-
-
-
 
 
 void MakeCall()
