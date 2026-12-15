@@ -39,23 +39,44 @@ command -v cmake >/dev/null || die "cmake nao encontrado; instale com: sudo apt 
 
 # ---------------------------------------------------------------- sysroot
 SYSLIB="$SYSROOT/usr/lib/aarch64-linux-gnu"
-if [ ! -e "$SYSLIB/libSDL2.so" ]; then
+need_download=1
+[ -e "$SYSLIB/libSDL2.so" ] && [ -e "$SYSROOT/usr/include/GLES3/gl3.h" ] && need_download=0
+if [ "$need_download" = 1 ]; then
     log "Baixando bibliotecas ARM64 para $SYSROOT ..."
     mkdir -p "$SYSROOT"
     (
         cd "$SYSROOT"
-        apt-get download \
+        # One at a time, tolerating name differences across
+        # Ubuntu/Debian versions (Mesa dev split varies).
+        for pkg in \
             libsdl2-2.0-0:arm64 libsdl2-dev:arm64 \
-            libgles2-mesa-dev:arm64 libgles2:arm64 \
-            libgl1-mesa-dev:arm64 libegl1-mesa-dev:arm64 \
-            libegl1:arm64 libgbm1:arm64 libdrm2:arm64 libopenal1:arm64
-        for f in *.deb; do dpkg-deb -x "$f" .; done
+            libopenal1:arm64 libdrm2:arm64 libgbm1:arm64 libegl1:arm64 \
+            libgles2:arm64 libgles2-mesa-dev:arm64 libgles-dev:arm64 \
+            libgl1-mesa-dev:arm64 libegl1-mesa-dev:arm64 libgl-dev:arm64; do
+            apt-get download "$pkg" || echo "AVISO: pacote $pkg nao baixado (seguindo)"
+        done
+        for f in *.deb; do [ -e "$f" ] && dpkg-deb -x "$f" .; done
         rm -f ./*.deb
     )
 fi
+# The dev symlink libGLESv2.so sometimes only ships in -dev packages
+# that may be named differently; if only the runtime lib came down,
+# create the symlink ourselves so find_library/link succeed.
+if [ ! -e "$SYSLIB/libGLESv2.so" ]; then
+    for cand in "$SYSLIB"/libGLESv2.so.2*; do
+        if [ -e "$cand" ]; then
+            ln -sf "$(basename "$cand")" "$SYSLIB/libGLESv2.so"
+            break
+        fi
+    done
+fi
 [ -e "$SYSLIB/libSDL2.so" ] || die "libSDL2 do sysroot nao encontrada em $SYSLIB"
-[ -e "$SYSLIB/libGLESv2.so" ] || die "libGLESv2 nao encontrada em $SYSLIB (pacote libgles2-mesa-dev:arm64 falhou?)"
-[ -e "$SYSROOT/usr/include/GLES3/gl3.h" ] || die "GLES3/gl3.h nao encontrado em $SYSROOT/usr/include (headers do libgles2-mesa-dev:arm64)"
+if [ ! -e "$SYSLIB/libGLESv2.so" ]; then
+    log "Arquivos GLES encontrados no sysroot:"
+    find "$SYSROOT" \( -name 'libGLES*' -o -name 'gl3.h' \) 2>/dev/null | head -20
+    die "libGLESv2 nao encontrada em $SYSLIB (nenhum pacote Mesa baixou)"
+fi
+[ -e "$SYSROOT/usr/include/GLES3/gl3.h" ] || die "GLES3/gl3.h nao encontrado em $SYSROOT/usr/include (headers Mesa nao baixaram)"
 log "Sysroot ARM64 OK ($SYSROOT)"
 
 # ---------------------------------------------------------------- build
