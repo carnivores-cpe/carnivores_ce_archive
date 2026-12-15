@@ -1999,6 +1999,19 @@ void LoadTrophy()
 	int rn = TrophyRoom.RegNumber;
 	wsprintf(fname, "trophy0%d.sav", TrophyRoom.RegNumber);
 	HANDLE hfile = CreateFile(fname, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+#ifdef _linux
+	// 64-bit Linux builds have different struct padding than the
+	// 32-bit Windows save format; a size mismatch means a Windows
+	// save - ignore it and fall through to first-run defaults.
+	if (hfile != INVALID_HANDLE_VALUE) {
+		DWORD expected = (DWORD)(sizeof(TrophyRoom) + 40 + sizeof(KeyMap) + 36);
+		if (GetFileSize(hfile, NULL) != expected) {
+			PrintLog("Trophy save size mismatch (foreign format); ignoring it.\n");
+			CloseHandle(hfile);
+			hfile = INVALID_HANDLE_VALUE;
+		}
+	}
+#endif
 	if (hfile==INVALID_HANDLE_VALUE) {
 		PrintLog("===> Error loading trophy!\n");
 		// First run (no save yet): the retail launcher used to supply all

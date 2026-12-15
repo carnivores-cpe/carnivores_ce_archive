@@ -8,7 +8,7 @@
 #include <cstdint>
 
 
-#define funcptr_t void(*)()
+typedef void (*funcptr_t)(void);
 
 
 namespace GUI
@@ -27,7 +27,6 @@ namespace GUI
 
 		virtual void draw() = 0;
 
-	private:
 		virtual ~Item() {};
 	};
 

@@ -1,7 +1,7 @@
 //============ Adelphos Pro ================//
 //-> Improved AI code to replace functions defined in Characters.cpp
 
-#include "hunt.h"
+#include "Hunt.h"
 
 //-> Extern Functions
 void ThinkY_Beta_Gamma(TCharacter *cptr, float blook, float glook, float blim, float glim);

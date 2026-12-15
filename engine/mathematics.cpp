@@ -34,20 +34,20 @@ void DeltaFunc(float &a, float b, float d)
 }
 
 
-void MulVectorsScal(Vector3d& v1,Vector3d& v2, float& r)
+void MulVectorsScal(const Vector3d& v1,const Vector3d& v2, float& r)
 {
   r = v1.x*v2.x + v1.y*v2.y + v1.z*v2.z;
 }
 
 
-void MulVectorsVect(Vector3d& v1, Vector3d& v2, Vector3d& r )
+void MulVectorsVect(const Vector3d& v1, const Vector3d& v2, Vector3d& r )
 {
   r.x= v1.y*v2.z - v2.y*v1.z;
   r.y=-v1.x*v2.z + v2.x*v1.z;
   r.z= v1.x*v2.y - v2.x*v1.y;
 }
 
-Vector3d RotateVector(Vector3d& v)
+Vector3d RotateVector(const Vector3d& v)
 {
   Vector3d vv;
   float vx = v.x * ca + v.z * sa;
@@ -61,7 +61,7 @@ Vector3d RotateVector(Vector3d& v)
 
 
 
-Vector3d SubVectors( Vector3d& v1, Vector3d& v2 )
+Vector3d SubVectors( const Vector3d& v1, const Vector3d& v2 )
 {
     Vector3d res;
     res.x = v1.x-v2.x;
@@ -70,7 +70,7 @@ Vector3d SubVectors( Vector3d& v1, Vector3d& v2 )
     return res;
 }
 
-Vector3d AddVectors( Vector3d& v1, Vector3d& v2 )
+Vector3d AddVectors( const Vector3d& v1, const Vector3d& v2 )
 {
     Vector3d res;
     res.x = v1.x+v2.x;

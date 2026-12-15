@@ -1938,6 +1938,7 @@ static BOOL KeyHeld(int vk)
 
 void ProcessControls()
 {
+   float h, hu, hwater; // hoisted: goto SKIPYMOVE crosses their init below
    int _KeyFlags = KeyFlags;
    KeyFlags = 0;
    GetKeyboardState(KeyboardState);   
@@ -2025,9 +2026,9 @@ void ProcessControls()
    }
   
 
-  float h  = GetLandQH(PlayerX, PlayerZ);
-  float hu = GetLandCeilH(PlayerX, PlayerZ)-64;
-  float hwater = GetLandUpH(PlayerX, PlayerZ);
+  h  = GetLandQH(PlayerX, PlayerZ);
+  hu = GetLandCeilH(PlayerX, PlayerZ)-64;
+  hwater = GetLandUpH(PlayerX, PlayerZ);
 
   if (DemoPoint.DemoTime) goto SKIPYMOVE;  
   if (PlayerPainTime != 0 && (UNDERWATER || SWIM)) {
@@ -2821,6 +2822,8 @@ int PASCAL WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance,
     
     // Localiza a ultima barra do caminho do executavel.
     char* lastSlash = strrchr(exePath, '\\');
+    char* lastSlashFwd = strrchr(exePath, '/');
+    if (!lastSlash || (lastSlashFwd && lastSlashFwd > lastSlash)) lastSlash = lastSlashFwd;
     
     if (lastSlash == NULL)
     {

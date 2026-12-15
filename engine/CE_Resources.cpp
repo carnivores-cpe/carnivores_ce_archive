@@ -2021,23 +2021,23 @@ void ReadWeapons(FILE *stream)
 
 				if (strstr(line, "name")) {					
 					value = strstr(line, "'"); if (!value) DoHalt("Script loading error");
-					value[strlen(value)-2] = 0;
+					{ size_t _vl = strlen(value); while (_vl > 0 && (value[_vl-1] == '\r' || value[_vl-1] == '\n')) value[--_vl] = 0; if (_vl > 0 && value[_vl-1] == '\'') value[--_vl] = 0; }
 					strcpy(WeapInfo[TotalW].Name, &value[1]); }	
 
 				if (strstr(line, "sound")) {	
 					//ADP, 4.18.09
 					value = strstr(line, "'"); if (!value) DoHalt("Script loading error");
-					value[strlen(value)-2] = 0;
+					{ size_t _vl = strlen(value); while (_vl > 0 && (value[_vl-1] == '\r' || value[_vl-1] == '\n')) value[--_vl] = 0; if (_vl > 0 && value[_vl-1] == '\'') value[--_vl] = 0; }
 					strcpy(WeapInfo[TotalW].SFName, &value[1]); }	
 
 				if (strstr(line, "file")) {					
 					value = strstr(line, "'"); if (!value) DoHalt("Script loading error");
-					value[strlen(value)-2] = 0;
+					{ size_t _vl = strlen(value); while (_vl > 0 && (value[_vl-1] == '\r' || value[_vl-1] == '\n')) value[--_vl] = 0; if (_vl > 0 && value[_vl-1] == '\'') value[--_vl] = 0; }
 					strcpy(WeapInfo[TotalW].FName, &value[1]);}
 
 				if (strstr(line, "pic")) {					
 					value = strstr(line, "'"); if (!value) DoHalt("Script loading error");
-					value[strlen(value)-2] = 0;
+					{ size_t _vl = strlen(value); while (_vl > 0 && (value[_vl-1] == '\r' || value[_vl-1] == '\n')) value[--_vl] = 0; if (_vl > 0 && value[_vl-1] == '\'') value[--_vl] = 0; }
 					strcpy(WeapInfo[TotalW].BFName, &value[1]);}
 			}
 		
@@ -2146,22 +2146,22 @@ char line[256], *value;
 
 				if (strstr(line, "name")) {					
 					value = strstr(line, "'"); if (!value) DoHalt("Script loading error");
-					value[strlen(value)-2] = 0;
+					{ size_t _vl = strlen(value); while (_vl > 0 && (value[_vl-1] == '\r' || value[_vl-1] == '\n')) value[--_vl] = 0; if (_vl > 0 && value[_vl-1] == '\'') value[--_vl] = 0; }
 					strcpy(DinoInfo[parentAI][newSUBAI].Name, &value[1]); }
 
 				if (strstr(line, "file")) {					
 					value = strstr(line, "'"); if (!value) DoHalt("Script loading error");
-					value[strlen(value)-2] = 0;
+					{ size_t _vl = strlen(value); while (_vl > 0 && (value[_vl-1] == '\r' || value[_vl-1] == '\n')) value[--_vl] = 0; if (_vl > 0 && value[_vl-1] == '\'') value[--_vl] = 0; }
 					strcpy(DinoInfo[parentAI][newSUBAI].FName, &value[1]);}
 
 				if (strstr(line, "skin")) {					
 					value = strstr(line, "'"); if (!value) DoHalt("Script loading error");
-					value[strlen(value)-2] = 0;
+					{ size_t _vl = strlen(value); while (_vl > 0 && (value[_vl-1] == '\r' || value[_vl-1] == '\n')) value[--_vl] = 0; if (_vl > 0 && value[_vl-1] == '\'') value[--_vl] = 0; }
 					strcpy(DinoInfo[parentAI][newSUBAI].Skin, &value[1]);}
 
 				if (strstr(line, "pic")) {					
 					value = strstr(line, "'"); if (!value) DoHalt("Script loading error");
-					value[strlen(value)-2] = 0;
+					{ size_t _vl = strlen(value); while (_vl > 0 && (value[_vl-1] == '\r' || value[_vl-1] == '\n')) value[--_vl] = 0; if (_vl > 0 && value[_vl-1] == '\'') value[--_vl] = 0; }
 					strcpy(DinoInfo[parentAI][newSUBAI].PName, &value[1]);}
 			}
 		}
@@ -2258,17 +2258,17 @@ void ReadCharacters(FILE *stream)
 				if (strstr(line, "danger"   )) DinoInfo[TotalC][0].DangerCall= TRUE;
 				if (strstr(line, "name")) {					
 					value = strstr(line, "'"); if (!value) DoHalt("Script loading error");
-					value[strlen(value)-2] = 0;
+					{ size_t _vl = strlen(value); while (_vl > 0 && (value[_vl-1] == '\r' || value[_vl-1] == '\n')) value[--_vl] = 0; if (_vl > 0 && value[_vl-1] == '\'') value[--_vl] = 0; }
 					strcpy(DinoInfo[TotalC][0].Name, &value[1]); }
 
 				if (strstr(line, "file")) {					
 					value = strstr(line, "'"); if (!value) DoHalt("Script loading error");
-					value[strlen(value)-2] = 0;
+					{ size_t _vl = strlen(value); while (_vl > 0 && (value[_vl-1] == '\r' || value[_vl-1] == '\n')) value[--_vl] = 0; if (_vl > 0 && value[_vl-1] == '\'') value[--_vl] = 0; }
 					strcpy(DinoInfo[TotalC][0].FName, &value[1]);}
 
 				if (strstr(line, "pic")) {					
 					value = strstr(line, "'"); if (!value) DoHalt("Script loading error");
-					value[strlen(value)-2] = 0;
+					{ size_t _vl = strlen(value); while (_vl > 0 && (value[_vl-1] == '\r' || value[_vl-1] == '\n')) value[--_vl] = 0; if (_vl > 0 && value[_vl-1] == '\'') value[--_vl] = 0; }
 					strcpy(DinoInfo[TotalC][0].PName, &value[1]);}
 			}
 		}

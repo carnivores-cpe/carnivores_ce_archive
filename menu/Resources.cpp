@@ -70,19 +70,21 @@ AreaInfo MakeOldAreaInfo(int index, int price)
 	a.m_Rank = RANK_BEGINNER; // Not used in vanilla
 	a.m_DinosAvail.clear(); // Not used currently but empty would mean [all]
 
-	// Load the description
+	// Load the description (linux_fopen: case-insensitive paths)
 	ss << "huntdat/menu/txt/area" << index << ".txt";
-	std::ifstream f(ss.str());
+	FILE* f = fopen(ss.str().c_str(), "r");
 
-	if (f.is_open())
+	if (f)
 	{
-		while (!f.eof())
+		char lbuf[1024];
+		while (fgets(lbuf, sizeof(lbuf), f))
 		{
-			std::string line = "";
-			std::getline(f, line);
+			std::string line = lbuf;
+			while (!line.empty() && (line.back() == '\n' || line.back() == '\r'))
+				line.pop_back();
 			a.m_Description.push_back(line);
 		}
-		f.close();
+		fclose(f);
 	}
 	else
 	{
@@ -112,9 +114,11 @@ AreaInfo MakeOldAreaInfo(int index, int price)
 	// Make sure the map exists
 	ss.str(""); ss.clear();
 	ss << "huntdat/areas/area" << index << ".map";
-	f.open(ss.str());
-	a.m_Valid = f.is_open();
-	f.close();
+	{
+		FILE* mf = fopen(ss.str().c_str(), "r");
+		a.m_Valid = mf != nullptr;
+		if (mf) fclose(mf);
+	}
 
 	return a;
 }
@@ -163,19 +167,19 @@ void ReadWeapons(FILE* stream)
 
 				if (strstr(line, "name")) {
 					value = strstr(line, "'"); if (!value) throw std::runtime_error("Script loading error");
-					value[strlen(value) - 2] = 0;
+					{ size_t _vl = strlen(value); while (_vl > 0 && (value[_vl-1] == '\r' || value[_vl-1] == '\n')) value[--_vl] = 0; if (_vl > 0 && value[_vl-1] == '\'') value[--_vl] = 0; }
 					wi.m_Name = &value[1];
 				}
 
 				if (strstr(line, "file")) {
 					value = strstr(line, "'"); if (!value) throw std::runtime_error("Script loading error");
-					value[strlen(value) - 2] = 0;
+					{ size_t _vl = strlen(value); while (_vl > 0 && (value[_vl-1] == '\r' || value[_vl-1] == '\n')) value[--_vl] = 0; if (_vl > 0 && value[_vl-1] == '\'') value[--_vl] = 0; }
 					wi.m_FilePath = &value[1];
 				}
 
 				if (strstr(line, "pic")) {
 					value = strstr(line, "'"); if (!value) throw std::runtime_error("Script loading error");
-					value[strlen(value) - 2] = 0;
+					{ size_t _vl = strlen(value); while (_vl > 0 && (value[_vl-1] == '\r' || value[_vl-1] == '\n')) value[--_vl] = 0; if (_vl > 0 && value[_vl-1] == '\'') value[--_vl] = 0; }
 					wi.m_BulletFilePath = &value[1];
 				}
 			}
@@ -241,7 +245,7 @@ void ReadCharacters(FILE* stream)
 				{
 					value = strstr(line, "'");
 					if (!value) throw std::runtime_error("Script loading error");
-					value[strlen(value) - 2] = 0;
+					{ size_t _vl = strlen(value); while (_vl > 0 && (value[_vl-1] == '\r' || value[_vl-1] == '\n')) value[--_vl] = 0; if (_vl > 0 && value[_vl-1] == '\'') value[--_vl] = 0; }
 					di.m_Name = &value[1];
 				}
 
@@ -249,7 +253,7 @@ void ReadCharacters(FILE* stream)
 				{
 					value = strstr(line, "'");
 					if (!value) throw std::runtime_error("Script loading error");
-					value[strlen(value) - 2] = 0;
+					{ size_t _vl = strlen(value); while (_vl > 0 && (value[_vl-1] == '\r' || value[_vl-1] == '\n')) value[--_vl] = 0; if (_vl > 0 && value[_vl-1] == '\'') value[--_vl] = 0; }
 					di.m_FilePath = &value[1];
 				}
 
@@ -257,7 +261,7 @@ void ReadCharacters(FILE* stream)
 				{
 					value = strstr(line, "'");
 					if (!value) throw std::runtime_error("Script loading error");
-					value[strlen(value) - 2] = 0;
+					{ size_t _vl = strlen(value); while (_vl > 0 && (value[_vl-1] == '\r' || value[_vl-1] == '\n')) value[--_vl] = 0; if (_vl > 0 && value[_vl-1] == '\'') value[--_vl] = 0; }
 					di.m_PicturePath = &value[1];
 				}
 			}
@@ -312,14 +316,14 @@ void ReadAreas(FILE* stream)
 				{
 					value = strstr(line, "'");
 					if (!value) throw std::runtime_error("Script loading error");
-					value[strlen(value) - 2] = 0;
+					{ size_t _vl = strlen(value); while (_vl > 0 && (value[_vl-1] == '\r' || value[_vl-1] == '\n')) value[--_vl] = 0; if (_vl > 0 && value[_vl-1] == '\'') value[--_vl] = 0; }
 					area.m_Name = &value[1];
 				}
 
 				if (strstr(line, "pname"))
 				{
 					value = strstr(line, "'"); if (!value) throw std::runtime_error("Script loading error");
-					value[strlen(value) - 2] = 0;
+					{ size_t _vl = strlen(value); while (_vl > 0 && (value[_vl-1] == '\r' || value[_vl-1] == '\n')) value[--_vl] = 0; if (_vl > 0 && value[_vl-1] == '\'') value[--_vl] = 0; }
 					area.m_ProjectName = &value[1];
 				}
 
@@ -327,7 +331,7 @@ void ReadAreas(FILE* stream)
 				{
 					value = strstr(line, "'");
 					if (!value) throw std::runtime_error("Script loading error");
-					value[strlen(value) - 2] = 0;
+					{ size_t _vl = strlen(value); while (_vl > 0 && (value[_vl-1] == '\r' || value[_vl-1] == '\n')) value[--_vl] = 0; if (_vl > 0 && value[_vl-1] == '\'') value[--_vl] = 0; }
 					///TODO: Load TPicture
 					//strcpy(area.Thumbnail, &value[1]);
 				}
@@ -541,8 +545,14 @@ void TrophyLoad(Profile& profile, int pr)
 #else
 	// 1672 = Profile(1516) + options(40) + KeyMap(80, engine layout with
 	// fkSprint/fkAim) + trailing fields(36); matches the renderer's
-	// SaveTrophy/LoadTrophy format in this repository.
-	if (file_size != 1672)
+	// SaveTrophy/LoadTrophy format in this repository. On 64-bit Linux
+	// the native struct sizes differ from the 32-bit Windows layout.
+#ifdef _linux
+	const size_t expected_save_size = sizeof(Profile) + 40 + sizeof(TKeyMap) + 36;
+#else
+	const size_t expected_save_size = 1672;
+#endif
+	if (file_size != (std::streampos)expected_save_size)
 	{
 		ShowErrorMessage("Not a compatible Carnivores 2 save file!");
 		fs.close();
@@ -658,27 +668,35 @@ void TrophySave(Profile& profile)
 
 bool ReadTGAFile(const std::string& path, TargaImage& tga)
 {
-	std::ifstream fs(path, std::ios::binary);
+	// linux_fopen: case-insensitive path resolution (std::ifstream
+	// would miss mixed-case data paths on Linux).
+	FILE* fs = fopen(path.c_str(), "rb");
 
-	if (!fs.is_open()) {
+	if (!fs) {
 		std::cout << "Warning: Failed to open TGA file: " << path << std::endl;
 		return false;
 	}
 
-	fs.read((char*)&tga.m_Header, sizeof(TARGAINFOHEADER));
+	if (fread(&tga.m_Header, sizeof(TARGAINFOHEADER), 1, fs) != 1) {
+		std::cout << "Warning: Failed to read TGA header: " << path << std::endl;
+		fclose(fs);
+		return false;
+	}
 
 	if (tga.m_Header.tgaColorMapType) {
 		std::cout << "Has a color palette: " << path << std::endl;
+		fclose(fs);
 		return false;
 	}
 
 	if (tga.m_Header.tgaImageType != TGA_IMAGETYPE_RGB) {
 		std::cout << "Not an RGB image: " << path << std::endl;
+		fclose(fs);
 		return false;
 	}
 
 	if (tga.m_Header.tgaIdentSize) {
-		fs.seekg(tga.m_Header.tgaIdentSize, std::ios::cur); // Skip Ident header
+		fseek(fs, tga.m_Header.tgaIdentSize, SEEK_CUR); // Skip Ident header
 	}
 
 	if (tga.m_Data)
@@ -686,8 +704,13 @@ bool ReadTGAFile(const std::string& path, TargaImage& tga)
 
 	int size = (tga.m_Header.tgaWidth * (tga.m_Header.tgaBits / 8)) * tga.m_Header.tgaHeight;
 	tga.m_Data = new uint8_t[size];
-	fs.read((char*)tga.m_Data, size);
+	if (fread(tga.m_Data, 1, size, fs) != (size_t)size) {
+		std::cout << "Warning: Failed to read TGA data: " << path << std::endl;
+		fclose(fs);
+		return false;
+	}
 
+	fclose(fs);
 	return true;
 }
 
@@ -717,17 +740,21 @@ bool LoadPicture(Picture& pic, const std::string& fpath)
 
 bool LoadText(std::vector<std::string>& txt, const std::string& path)
 {
-	std::ifstream tf(path);
+	// linux_fopen (wincompat) resolves backslashes and case -
+	// std::ifstream would miss mixed-case paths on Linux.
+	FILE* tf = fopen(path.c_str(), "r");
 
-	if (tf.is_open())
+	if (tf)
 	{
-		while (!tf.eof())
+		char buf[1024];
+		while (fgets(buf, sizeof(buf), tf))
 		{
-			std::string line = "";
-			std::getline(tf, line);
+			std::string line = buf;
+			while (!line.empty() && (line.back() == '\n' || line.back() == '\r'))
+				line.pop_back();
 			txt.push_back(line);
 		}
-		tf.close();
+		fclose(tf);
 		return true;
 	}
 	else
@@ -741,34 +768,36 @@ bool LoadText(std::vector<std::string>& txt, const std::string& path)
 
 bool LoadWave(SoundFX& sfx, const std::string& path)
 {
-	std::ifstream tf(path, std::ios::binary);
+	FILE* tf = fopen(path.c_str(), "rb");
 
-	if (tf.is_open())
+	if (tf)
 	{
-		tf.seekg(36);
+		fseek(tf, 36, SEEK_SET);
 
 		char c[5]; c[4] = 0;
 
 		while (true)
 		{
-			c[0] = tf.get();
+			c[0] = (char)fgetc(tf);
 			if (c[0] == 'd')
 			{
-				tf.read(&c[1], 3);
+				if (fread(&c[1], 1, 3, tf) != 3) break;
 				if (!std::string(c).compare("data")) break;
-				else tf.seekg(-3, std::ios::cur);
+				else fseek(tf, -3, SEEK_CUR);
 			}
+			if (feof(tf)) break;
 		}
 
-		tf.read((char*)&sfx.m_Length, 4);
+		if (fread(&sfx.m_Length, 4, 1, tf) != 1) sfx.m_Length = 0;
 
 		if (sfx.m_Data)
 			delete[] sfx.m_Data;
 
 		sfx.m_Data = new int16_t[sfx.m_Length / sizeof(int16_t)];
-		tf.read((char*)sfx.m_Data, sfx.m_Length);
+		if (sfx.m_Length)
+			fread(sfx.m_Data, 1, sfx.m_Length, tf);
 
-		tf.close();
+		fclose(tf);
 		return true;
 	}
 	else

@@ -1,17 +1,21 @@
 #include "math.h"
+#ifdef _linux
+#include "wincompat.h"
+#else
 #include "windows.h"
 //== 4.15.9 -> Multithreading support by Adelphospro
 #include <process.h>
 
 #include "winuser.h"
 
-#include "resource.h"
-
 #include "ddraw.h"
 
 #ifdef _d3d
 #include <d3d.h>
 #endif
+#endif
+
+#include "resource.h"
 
 // alacn
 // #define __rus
@@ -608,11 +612,11 @@ void CalcBoundBox(TModel* mptr, TBound *bound);
 void  NormVector(Vector3d&, float); 
 float SGN(float);
 void  DeltaFunc(float &a, float b, float d);
-void  MulVectorsScal(Vector3d&, Vector3d&, float&);
-void  MulVectorsVect(Vector3d&, Vector3d&, Vector3d&);
-Vector3d SubVectors( Vector3d&, Vector3d& );
-Vector3d AddVectors( Vector3d&, Vector3d& );
-Vector3d RotateVector(Vector3d&);
+void  MulVectorsScal(const Vector3d&, const Vector3d&, float&);
+void  MulVectorsVect(const Vector3d&, const Vector3d&, Vector3d&);
+Vector3d SubVectors( const Vector3d&, const Vector3d& );
+Vector3d AddVectors( const Vector3d&, const Vector3d& );
+Vector3d RotateVector(const Vector3d&);
 float VectorLength(Vector3d);
 int   siRand(int);
 int   rRand(int);
@@ -670,9 +674,9 @@ void CreateVideoDIB();
 void RenderLightMap();
 void GenerateMapImage();
 
-void MulVectorsVect(Vector3d& v1, Vector3d& v2, Vector3d& r );
-void MulVectorsScal(Vector3d& v1,Vector3d& v2, float& r);
-Vector3d SubVectors( Vector3d& v1, Vector3d& v2 );
+void MulVectorsVect(const Vector3d& v1, const Vector3d& v2, Vector3d& r );
+void MulVectorsScal(const Vector3d& v1,const Vector3d& v2, float& r);
+Vector3d SubVectors( const Vector3d& v1, const Vector3d& v2 );
 void NormVector(Vector3d& v, float Scale);
 
 void PlaceHuman(int pid);

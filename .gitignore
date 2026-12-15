@@ -1,6 +1,7 @@
 # Modern build output (contains binaries and the local HUNTDAT data copy)
 artifacts/
 build/
+build-linux/
 BUILD/obj/
 .idea/
 

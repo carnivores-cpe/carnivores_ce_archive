@@ -51,7 +51,7 @@ void CreateLog()
 #ifdef _W64
 	std::cout << "64-Bit ";
 #else // !_W64
-	std::cout << "32-Bit "
+	std::cout << "32-Bit ";
 #endif // _W64
 	std::cout << __DATE__ << std::endl;
 	PrintLogSeparater();

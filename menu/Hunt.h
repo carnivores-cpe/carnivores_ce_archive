@@ -9,7 +9,7 @@
 
 #include "Targa.h"
 
-#include <Windows.h>
+#include <windows.h>
 //std
 #include <array>
 #include <fstream>

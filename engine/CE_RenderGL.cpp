@@ -20,9 +20,15 @@
  *     there for every renderer
  */
 
+#ifdef _linux
+#include <SDL2/SDL.h>
+#include <GL/gl.h>   // before hunt.h: Hunt.h #defines pi, which gl.h uses as a parameter name
+#include "Hunt.h"
+#else
 #include <windows.h> // must precede gl.h (defines WINGDIAPI/APIENTRY)
 #include <gl/gl.h>   // before hunt.h: Hunt.h #defines pi, which gl.h uses as a parameter name
-#include "hunt.h"
+#include "Hunt.h"
+#endif
 #include <vector>
 #include <algorithm>
 #include <string.h>
