@@ -22,7 +22,11 @@
 
 #ifdef _linux
 #include <SDL2/SDL.h>
+#ifdef CARN_GLES
+#include <GLES3/gl3.h>   // OpenGL ES 3.0 (ARM handhelds, KMSDRM)
+#else
 #include <GL/gl.h>   // before hunt.h: Hunt.h #defines pi, which gl.h uses as a parameter name
+#endif
 #include "Hunt.h"
 #else
 #include <windows.h> // must precede gl.h (defines WINGDIAPI/APIENTRY)
@@ -40,6 +44,11 @@
 
 #define SCREEN_WIDTH  1024
 #define SCREEN_HEIGHT 768
+
+// MSVC's gl.h is GL 1.1 (no GL_CLAMP_TO_EDGE); ES headers have it.
+#ifndef GL_CLAMP_TO_EDGE
+#define GL_CLAMP_TO_EDGE 0x812F
+#endif
 
 static HDC g_glHdc = NULL;
 static HGLRC g_glRc = NULL;
@@ -82,6 +91,120 @@ static DWORD DxSwapRB(DWORD c)
 	return (c & 0xFF00FF00) | ((c & 0xFF) << 16) | ((c >> 16) & 0xFF);
 }
 
+#ifdef CARN_GLES
+// ---- OpenGL ES backend state ----
+// The desktop path uses fixed-function GL (matrix stack, client
+// states, alpha test, immediate mode pockets). ES has none of
+// that, so the same DxVtx batches are drawn with one shader
+// program: CPU-side projection matrix uniform (view is identity,
+// exactly like the desktop path), client-side vertex/TEX/color
+// attributes, and alpha-test emulated with discard. A 1x1 white
+// texture stands in for untextured draws.
+static GLuint g_esProg = 0;
+static GLint g_uProj = -1, g_uTex = -1, g_uAlphaTest = -1, g_uAlphaRef = -1;
+static float g_projMat[16];
+static GLuint g_whiteTex = 0;
+
+static void DxMatOrtho(float* m, float l, float r, float b, float t, float n, float f)
+{
+	memset(m, 0, 16 * sizeof(float));
+	m[0] = 2.0f / (r - l);
+	m[5] = 2.0f / (t - b);
+	m[10] = -2.0f / (f - n);
+	m[12] = -(r + l) / (r - l);
+	m[13] = -(t + b) / (t - b);
+	m[14] = -(f + n) / (f - n);
+	m[15] = 1.0f;
+}
+
+static void DxMatFrustum(float* m, float l, float r, float b, float t, float n, float f)
+{
+	memset(m, 0, 16 * sizeof(float));
+	m[0] = 2.0f * n / (r - l);
+	m[5] = 2.0f * n / (t - b);
+	m[8] = (r + l) / (r - l);
+	m[9] = (t + b) / (t - b);
+	m[10] = -(f + n) / (f - n);
+	m[11] = -1.0f;
+	m[14] = -2.0f * f * n / (f - n);
+}
+
+static void DxESSetPointers(const DxVtx* base)
+{
+	const char* p = (const char*)base;
+	glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, sizeof(DxVtx), p + 0);
+	glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, sizeof(DxVtx), p + 16);
+	glVertexAttribPointer(2, 4, GL_UNSIGNED_BYTE, GL_TRUE, sizeof(DxVtx), p + 12);
+}
+
+static BOOL DxGLInitES()
+{
+	static const char* vs =
+		"attribute vec3 aPos;\n"
+		"attribute vec2 aTex;\n"
+		"attribute vec4 aColor;\n"
+		"uniform mat4 uProj;\n"
+		"varying vec2 vTex;\n"
+		"varying vec4 vColor;\n"
+		"void main(){ vTex = aTex; vColor = aColor; gl_Position = uProj * vec4(aPos, 1.0); }\n";
+	static const char* fs =
+		"precision mediump float;\n"
+		"uniform sampler2D uTex;\n"
+		"uniform int uAlphaTest;\n"
+		"uniform float uAlphaRef;\n"
+		"varying vec2 vTex;\n"
+		"varying vec4 vColor;\n"
+		"void main(){ vec4 c = texture2D(uTex, vTex) * vColor;\n"
+		"  if (uAlphaTest != 0 && c.a < uAlphaRef) discard;\n"
+		"  gl_FragColor = c; }\n";
+	GLuint vsh = glCreateShader(GL_VERTEX_SHADER);
+	glShaderSource(vsh, 1, &vs, NULL);
+	glCompileShader(vsh);
+	GLuint fsh = glCreateShader(GL_FRAGMENT_SHADER);
+	glShaderSource(fsh, 1, &fs, NULL);
+	glCompileShader(fsh);
+	g_esProg = glCreateProgram();
+	glAttachShader(g_esProg, vsh);
+	glAttachShader(g_esProg, fsh);
+	glBindAttribLocation(g_esProg, 0, "aPos");
+	glBindAttribLocation(g_esProg, 1, "aTex");
+	glBindAttribLocation(g_esProg, 2, "aColor");
+	glLinkProgram(g_esProg);
+	glDeleteShader(vsh);
+	glDeleteShader(fsh);
+	GLint linked = GL_FALSE;
+	glGetProgramiv(g_esProg, GL_LINK_STATUS, &linked);
+	if (!linked) {
+		char buf[256];
+		GLsizei len = 0;
+		glGetProgramInfoLog(g_esProg, sizeof(buf) - 1, &len, buf);
+		PrintLog("[GL] ES shader link failed\n");
+		PrintLog(buf);
+		return FALSE;
+	}
+	glUseProgram(g_esProg);
+	g_uProj = glGetUniformLocation(g_esProg, "uProj");
+	g_uTex = glGetUniformLocation(g_esProg, "uTex");
+	g_uAlphaTest = glGetUniformLocation(g_esProg, "uAlphaTest");
+	g_uAlphaRef = glGetUniformLocation(g_esProg, "uAlphaRef");
+	glUniform1i(g_uTex, 0);
+	glEnableVertexAttribArray(0);
+	glEnableVertexAttribArray(1);
+	glEnableVertexAttribArray(2);
+	// 1x1 white texture for untextured draws (fade quad, blood discs).
+	glGenTextures(1, &g_whiteTex);
+	glBindTexture(GL_TEXTURE_2D, g_whiteTex);
+	unsigned char white[4] = { 255, 255, 255, 255 };
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+	glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, 1, 1, 0, GL_RGBA, GL_UNSIGNED_BYTE, white);
+	PrintLog("[GL] OpenGL ES program ready\n");
+	return TRUE;
+}
+#endif
+
 static void DxFlushRhwBatch(); // defined with RenderNearModel below
 
 static void DxFlushBatch()
@@ -94,6 +217,16 @@ static void DxFlushBatch()
 	} else {
 		glDisable(GL_BLEND);
 	}
+#ifdef CARN_GLES
+	if (g_batchAlphaMode == 2) {
+		glUniform1i(g_uAlphaTest, 1);
+		glUniform1f(g_uAlphaRef, 128.0f / 255.0f);
+	} else {
+		glUniform1i(g_uAlphaTest, 0);
+	}
+	DxESSetPointers(&g_batch[0]);
+	glDrawArrays(GL_TRIANGLES, 0, (GLsizei)g_batch.size());
+#else
 	if (g_batchAlphaMode == 2) {
 		glEnable(GL_ALPHA_TEST);
 		glAlphaFunc(GL_GEQUAL, 128.0f / 255.0f);
@@ -110,8 +243,11 @@ static void DxFlushBatch()
 	glDisableClientState(GL_COLOR_ARRAY);
 	glDisableClientState(GL_TEXTURE_COORD_ARRAY);
 	glDisableClientState(GL_VERTEX_ARRAY);
+#endif
 	glDisable(GL_BLEND);
+#ifndef CARN_GLES
 	glDisable(GL_ALPHA_TEST);
+#endif
 	g_batch.clear();
 	g_batchTex = 0;
 	g_batchAlphaMode = 0;
@@ -122,6 +258,20 @@ static void DxSetNearProj(BOOL nearMode)
 	if (!g_glRc) return;
 	if (g_projNearSet == nearMode) return;
 	DxFlushBatch();
+#ifdef CARN_GLES
+	// CPU projection matrix uploaded as a uniform (the desktop
+	// path below uses the fixed-function matrix stack).
+	if (nearMode) {
+		DxMatOrtho(g_projMat, 0, SCREEN_WIDTH, SCREEN_HEIGHT, 0, -1, 1);
+	} else {
+		float nearP = 16.0f;
+		float right = nearP * (float)VideoCX / (float)CameraW;
+		float top = nearP * (float)VideoCY / (float)CameraH;
+		DxMatFrustum(g_projMat, -right, right, -top, top, nearP, 120000.0f);
+	}
+	if (g_uProj >= 0) glUniformMatrix4fv(g_uProj, 1, GL_FALSE, g_projMat);
+	g_projNearSet = nearMode;
+#else
 	glMatrixMode(GL_PROJECTION);
 	glLoadIdentity();
 	if (nearMode) {
@@ -139,6 +289,7 @@ static void DxSetNearProj(BOOL nearMode)
 	glMatrixMode(GL_MODELVIEW);
 	glLoadIdentity();
 	g_projNearSet = nearMode;
+#endif
 }
 
 static void DxPushTri(GLuint tex, int alphaMode, const DxVtx& a, const DxVtx& b, const DxVtx& c)
@@ -272,14 +423,24 @@ static GLuint DxGetTexture(const void* src, int w, int h, int fmt, int srcWords)
 		// filtering stays plain LINEAR - derivative-based mip
 		// selection breaks at tile borders (UV resets there) and
 		// drew a dark grid over the whole terrain.
-		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, fmt == 0 ? GL_REPEAT : GL_CLAMP);
-		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, fmt == 0 ? GL_REPEAT : GL_CLAMP);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, fmt == 0 ? GL_REPEAT : GL_CLAMP_TO_EDGE);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, fmt == 0 ? GL_REPEAT : GL_CLAMP_TO_EDGE);
 		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
 		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
 		glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, &pixels[0]);
 		// Mipmaps (distance minification without them shimmers and can
 		// tint distant models blue-grey). glGenerateMipmap is GL 3.0;
 		// fetch via wglGetProcAddress and fall back to plain LINEAR.
+#ifdef CARN_GLES
+		if (fmt != 0) {
+			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+			glGenerateMipmap(GL_TEXTURE_2D);
+			if (glGetError() != GL_NO_ERROR) {
+				glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+				glGetError();
+			}
+		}
+#else
 		typedef void (WINAPI * PFNGENERATEMIPMAPPROC)(GLenum target);
 		static PFNGENERATEMIPMAPPROC pGenMipmap = NULL;
 		static BOOL triedGenMipmap = FALSE;
@@ -295,6 +456,7 @@ static GLuint DxGetTexture(const void* src, int w, int h, int fmt, int srcWords)
 				glGetError();
 			}
 		}
+#endif
 	}
 	if (fmt == 3 && (w != 256 || h != 256)) {
 		char buf[160];
@@ -374,8 +536,8 @@ static GLuint DxPictureTexture(TPicture& pic)
 				pixels[(size_t)y * pic.W + x] = DxSwapRB(DxConvertPixel(w, generated ? 5 : 1));
 			}
 		glBindTexture(GL_TEXTURE_2D, tex);
-		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP);
-		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
 		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
 		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
 		glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, pic.W, pic.H, 0, GL_RGBA, GL_UNSIGNED_BYTE, &pixels[0]);
@@ -402,6 +564,30 @@ static void DxDrawRhwQuad(GLuint tex, float x0, float y0, float x1, float y1, DW
 	DxFlushBatch();
 	DxFlushRhwBatch();
 	DxSetNearProj(TRUE); // screen-space ortho
+#ifdef CARN_GLES
+	{
+		DWORD cd = DxSwapRB(diffuse);
+		DxVtx q[6] = {
+			{ x0, y0, 0.f, cd, 0.f, 0.f }, { x1, y0, 0.f, cd, 1.f, 0.f }, { x0, y1, 0.f, cd, 0.f, 1.f },
+			{ x1, y0, 0.f, cd, 1.f, 0.f }, { x1, y1, 0.f, cd, 1.f, 1.f }, { x0, y1, 0.f, cd, 0.f, 1.f },
+		};
+		glBindTexture(GL_TEXTURE_2D, tex);
+		glUniform1i(g_uAlphaTest, 0);
+		glDisable(GL_DEPTH_TEST);
+		if (alpha) {
+			glEnable(GL_BLEND);
+			glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+		} else {
+			glDisable(GL_BLEND);
+		}
+		DxESSetPointers(q);
+		glDrawArrays(GL_TRIANGLES, 0, 6);
+		glDisable(GL_BLEND);
+		if (g_zEnabled) glEnable(GL_DEPTH_TEST);
+		DxSetNearProj(FALSE);
+		return;
+	}
+#else
 	glBindTexture(GL_TEXTURE_2D, tex);
 	glDisable(GL_DEPTH_TEST);
 	glDisable(GL_ALPHA_TEST);
@@ -422,6 +608,7 @@ static void DxDrawRhwQuad(GLuint tex, float x0, float y0, float x1, float y1, DW
 	glDisable(GL_BLEND);
 	if (g_zEnabled) glEnable(GL_DEPTH_TEST);
 	DxSetNearProj(FALSE);
+#endif
 }
 
 // ---- model rendering ----
@@ -521,8 +708,13 @@ static void DxFlushRhwBatch()
 	if (g_rhwBatch.empty() || !g_glRc) { g_rhwBatch.clear(); return; }
 	DxSetNearProj(TRUE); // screen-space ortho, same coords as RHW batch
 	glBindTexture(GL_TEXTURE_2D, g_rhwTex);
+#ifdef CARN_GLES
+	glUniform1i(g_uAlphaTest, 1);
+	glUniform1f(g_uAlphaRef, 128.0f / 255.0f);
+#else
 	glEnable(GL_ALPHA_TEST);
 	glAlphaFunc(GL_GEQUAL, 128.0f / 255.0f);
+#endif
 	glDisable(GL_BLEND);
 	glDisable(GL_DEPTH_TEST);
 	// Painter-sort triangles far-to-near by their stored average depth
@@ -536,6 +728,24 @@ static void DxFlushRhwBatch()
 		std::stable_sort(order.begin(), order.end(), [&](int a, int b) {
 			return g_rhwBatch[(size_t)a * 3].z > g_rhwBatch[(size_t)b * 3].z;
 		});
+#ifdef CARN_GLES
+		std::vector<DxVtx> tmp;
+		tmp.reserve(g_rhwBatch.size());
+		for (int t = 0; t < triCount; t++) {
+			for (int k = 0; k < 3; k++) {
+				const DxNearVtx& v = g_rhwBatch[(size_t)order[t] * 3 + k];
+				DxVtx o;
+				o.x = v.x; o.y = v.y; o.z = 0.f;
+				o.u = v.u; o.v = v.v;
+				o.diffuse = DxSwapRB(v.diffuse);
+				tmp.push_back(o);
+			}
+		}
+		if (!tmp.empty()) {
+			DxESSetPointers(&tmp[0]);
+			glDrawArrays(GL_TRIANGLES, 0, (GLsizei)tmp.size());
+		}
+#else
 		glBegin(GL_TRIANGLES);
 		for (int t = 0; t < triCount; t++) {
 			for (int k = 0; k < 3; k++) {
@@ -546,8 +756,13 @@ static void DxFlushRhwBatch()
 			}
 		}
 		glEnd();
+#endif
 	}
+#ifndef CARN_GLES
 	glDisable(GL_ALPHA_TEST);
+#else
+	glUniform1i(g_uAlphaTest, 0);
+#endif
 	if (g_zEnabled) glEnable(GL_DEPTH_TEST);
 	g_rhwBatch.clear();
 	g_rhwTex = 0;
@@ -1167,7 +1382,7 @@ void RenderSkyPlane(void)
 	if (!tex) return;
 	glBindTexture(GL_TEXTURE_2D, tex);
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
-	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
 	const float R = 60000.0f;
 	// Denser rings near the zenith pole: with sparse rings the texture
 	// pinched into a visible starburst when looking straight up.
@@ -1208,8 +1423,8 @@ void RenderSkyPlane(void)
 	}
 	DxFlushBatch();
 	glBindTexture(GL_TEXTURE_2D, tex);
-	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP);
-	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
 }
 
 void Render3DHardwarePosts(void)
@@ -1240,8 +1455,8 @@ static void DxUpdateOverlayTexture()
 		glGenTextures(1, &g_overlayTex);
 		if (!g_overlayTex) return;
 		glBindTexture(GL_TEXTURE_2D, g_overlayTex);
-		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP);
-		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
 		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
 		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
 		glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, 1024, 768, 0, GL_RGBA, GL_UNSIGNED_BYTE, &pixels[0]);
@@ -1410,6 +1625,30 @@ void DrawCircle(int x, int y, int r)
 void DrawBloodTrail()
 {
 	if (!BloodTrail.Count) return;
+#ifdef CARN_GLES
+	// Flat discs through the world batch (depth-tested, blended).
+	for (int b=0; b<BloodTrail.Count; b++) {
+		const Vector3d& p = BloodTrail.Trail[b].pos;
+		float dx = p.x - CameraX, dy = p.y - CameraY, dz = p.z - CameraZ;
+		float dist = sqrtf(dx*dx + dy*dy + dz*dz);
+		if (dist > 30000.f) continue;
+		int A1 = (int)(0xE0 * BloodTrail.Trail[b].LTime / 20000);
+		if (A1>0xE0) A1=0xE0;
+		if (A1<=0) continue;
+		DWORD dc = D3DCOLOR_ARGB((DWORD)(A1 * 0.85f * 255.f / 224.f), 0x70, 0x10, 0x10);
+		const float R = 26.f;
+		DxVtx cen;
+		cen.x = p.x; cen.y = p.y; cen.z = p.z; cen.diffuse = dc; cen.u = 0.5f; cen.v = 0.5f;
+		for (int s=0; s<8; s++) {
+			float a0 = s * 0.78539816f, a1 = a0 + 0.78539816f;
+			DxVtx v1 = cen, v2 = cen;
+			v1.x = p.x + cosf(a0)*R; v1.z = p.z + sinf(a0)*R; v1.u = 0.f; v1.v = 0.f;
+			v2.x = p.x + cosf(a1)*R; v2.z = p.z + sinf(a1)*R; v2.u = 0.f; v2.v = 0.f;
+			DxPushTri(g_whiteTex, 1, cen, v1, v2);
+		}
+	}
+	return;
+#else
 	DxFlushBatch();
 	glEnable(GL_BLEND);
 	glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
@@ -1425,7 +1664,7 @@ void DrawBloodTrail()
 		if (A1<=0) continue;
 		float alpha = (A1/224.f) * 0.85f;
 		glColor4f(0.30f, 0.02f, 0.02f, alpha);
-		const float R = 20.f;
+		const float R = 26.f;
 		for (int s=0; s<8; s++) {
 			float a0 = s * 0.78539816f, a1 = a0 + 0.78539816f;
 			glVertex3f(p.x, p.y, p.z);
@@ -1436,6 +1675,7 @@ void DrawBloodTrail()
 	glEnd();
 	glDepthMask(GL_TRUE);
 	glDisable(GL_BLEND);
+#endif
 }
 
 void DrawHMap()
@@ -1592,20 +1832,29 @@ void Init3DHardware(void)
 	}
 	PrintLog("[GL] context ok\n");
 
+#ifdef CARN_GLES
+	if (!DxGLInitES()) { DoHalt("OpenGL ES shader init failed"); return; }
+#endif
 #ifdef _linux
 	if (!g_Windowed) WinCompat_SetFullscreen(TRUE);
 	WinCompat_ApplyViewport(SCREEN_WIDTH, SCREEN_HEIGHT);
 #else
 	glViewport(0, 0, SCREEN_WIDTH, SCREEN_HEIGHT);
 #endif
+#ifndef CARN_GLES
 	glEnable(GL_TEXTURE_2D);
+#endif
 	glEnable(GL_DEPTH_TEST);
 	glDepthFunc(GL_LEQUAL);
+#ifndef CARN_GLES
 	glDisable(GL_CULL_FACE);
 	glDisable(GL_LIGHTING);
 	glDisable(GL_FOG);
+#endif
 	glDisable(GL_BLEND);
+#ifndef CARN_GLES
 	glDisable(GL_ALPHA_TEST);
+#endif
 	glClearColor(0.0f, 40.0f / 255.0f, 100.0f / 255.0f, 1.0f);
 
 	g_projNearSet = TRUE;
@@ -1710,6 +1959,24 @@ void ShowVideo(void)
 		float a = 1.0f - fi / 60.0f;
 		if (a > 0.01f) {
 			DxSetNearProj(TRUE);
+#ifdef CARN_GLES
+			{
+				DWORD dc = D3DCOLOR_ARGB((DWORD)(a * 255.f), 0, 0, 0);
+				DxVtx q[6] = {
+					{ 0, 0, 0.f, dc, 0.f, 0.f }, { SCREEN_WIDTH, 0, 0.f, dc, 0.f, 0.f }, { 0, SCREEN_HEIGHT, 0.f, dc, 0.f, 0.f },
+					{ SCREEN_WIDTH, 0, 0.f, dc, 0.f, 0.f }, { SCREEN_WIDTH, SCREEN_HEIGHT, 0.f, dc, 0.f, 0.f }, { 0, SCREEN_HEIGHT, 0.f, dc, 0.f, 0.f },
+				};
+				glBindTexture(GL_TEXTURE_2D, g_whiteTex);
+				glUniform1i(g_uAlphaTest, 0);
+				glEnable(GL_BLEND);
+				glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+				glDisable(GL_DEPTH_TEST);
+				DxESSetPointers(q);
+				glDrawArrays(GL_TRIANGLES, 0, 6);
+				glDisable(GL_BLEND);
+				if (g_zEnabled) glEnable(GL_DEPTH_TEST);
+			}
+#else
 			glDisable(GL_TEXTURE_2D);
 			glEnable(GL_BLEND);
 			glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
@@ -1724,6 +1991,7 @@ void ShowVideo(void)
 			glDisable(GL_BLEND);
 			glEnable(GL_TEXTURE_2D);
 			if (g_zEnabled) glEnable(GL_DEPTH_TEST);
+#endif
 			DxSetNearProj(FALSE);
 		}
 	}

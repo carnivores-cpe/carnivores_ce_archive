@@ -60,9 +60,36 @@ static int g_cursorCount = 1;
 static int g_logW = 0, g_logH = 0;
 static int g_vpX = 0, g_vpY = 0, g_vpW = 0, g_vpH = 0;
 
+/* Fit-to-window transform used when no GL letterbox is active
+ * (the launcher menu, logical 1024x768): on a smaller panel
+ * (handheld 640x480) the menu DIB is scaled to fit with bars,
+ * and cursor coordinates must round-trip through the same fit. */
+static void menu_fit_rect(int& ox, int& oy, float& s)
+{
+    int w = 1024, h = 768;
+    if (g_mainWindow) SDL_GetWindowSize(g_mainWindow, &w, &h);
+    float sx = w / 1024.f, sy = h / 768.f;
+    s = sx < sy ? sx : sy;
+    if (s <= 0.f) s = 1.f;
+    ox = (w - (int)(1024 * s)) / 2;
+    oy = (h - (int)(768 * s)) / 2;
+}
+
 static void phys_to_logical(int& x, int& y)
 {
-    if (!g_logW || g_vpW <= 0) return;
+    if (!g_logW) {
+        int ox, oy; float s;
+        menu_fit_rect(ox, oy, s);
+        if (s == 1.f && !ox && !oy) return;
+        x = (int)((x - ox) / s);
+        y = (int)((y - oy) / s);
+        if (x < 0) x = 0;
+        if (y < 0) y = 0;
+        if (x > 1023) x = 1023;
+        if (y > 767) y = 767;
+        return;
+    }
+    if (g_vpW <= 0) return;
     x = (int)((x - g_vpX) * (float)g_logW / (float)g_vpW);
     y = (int)((y - g_vpY) * (float)g_logH / (float)g_vpH);
     if (x < 0) x = 0;
@@ -73,7 +100,14 @@ static void phys_to_logical(int& x, int& y)
 
 static void logical_to_phys(int& x, int& y)
 {
-    if (!g_logW || g_vpW <= 0) return;
+    if (!g_logW) {
+        int ox, oy; float s;
+        menu_fit_rect(ox, oy, s);
+        x = ox + (int)(x * s);
+        y = oy + (int)(y * s);
+        return;
+    }
+    if (g_vpW <= 0) return;
     x = g_vpX + (int)((x * (float)g_vpW) / (float)g_logW);
     y = g_vpY + (int)((y * (float)g_vpH) / (float)g_logH);
 }
@@ -978,6 +1012,8 @@ static void fill_generic_modifiers(BYTE* st)
     if (st[VK_LMENU] || st[VK_RMENU]) st[VK_MENU] |= 0x80;
 }
 
+static void pad_fill_keyboard_state(BYTE* st);
+
 BOOL GetKeyboardState(LPBYTE lpKeyState)
 {
     if (!lpKeyState) return FALSE;
@@ -1006,6 +1042,7 @@ BOOL GetKeyboardState(LPBYTE lpKeyState)
     if (mb & SDL_BUTTON_MMASK) lpKeyState[VK_MBUTTON] |= 0x80;
     if (mb & SDL_BUTTON_X1MASK) lpKeyState[VK_XBUTTON1] |= 0x80;
     if (mb & SDL_BUTTON_X2MASK) lpKeyState[VK_XBUTTON2] |= 0x80;
+    pad_fill_keyboard_state(lpKeyState);
     return TRUE;
 }
 
@@ -1434,13 +1471,295 @@ static UINT vk_from_keysym(SDL_Keycode sym)
     return 0;
 }
 
+/* ================= gamepad (handheld controls) =================
+ * The target device has no keyboard/mouse. A controller drives
+ * the same Win32 surfaces the code already polls/messages:
+ *  - menus (unclipped): sticks/dpad move the virtual cursor,
+ *    A = left click, B = right click, X toggles the on-screen
+ *    keyboard (typed characters arrive as WM_KEYDOWN/WM_CHAR).
+ *  - gameplay (ClipCursor/relative engaged): right stick and
+ *    dpad look (virtual mouse deltas), left stick = WASD with
+ *    Shift at full tilt, RT = fire, LT = show/aim (RMB keys),
+ *    A = jump, B = crouch, X = call (Alt), Y = binoculars,
+ *    LB/RB = cycle weapons, Start = Esc, Select = map.
+ *    Dialog confirmations reuse Return ('Y' handler accepts it),
+ *    'N' for cancel, and 'R' for restart only shortly after Esc. */
+static SDL_GameController* g_pad = nullptr;
+static float g_axLX = 0, g_axLY = 0, g_axRX = 0, g_axRY = 0, g_axLT = 0, g_axRT = 0;
+static bool g_btn[16] = { false };
+static bool g_btnPrev[16] = { false };
+static Uint32 g_lastPadMs = 0;
+static Uint32 g_lastEscMs = 0;
+static int g_weaponCycle = 1;
+static bool g_kbActive = false;
+static int g_kbRow = 0, g_kbCol = 0;
+static bool g_kbPrevDir[4] = { false, false, false, false };
+static float g_trigBase[2] = { 1.f, 1.f };
+static bool g_trigCalDone = false;
+static int g_trigCalFrames = 0;
+
+static void pad_open_first()
+{
+    int n = SDL_NumJoysticks();
+    for (int i = 0; i < n; i++) {
+        if (!SDL_IsGameController(i)) continue;
+        g_pad = SDL_GameControllerOpen(i);
+        if (g_pad) {
+            if (getenv("CARN_DEBUG_INPUT"))
+                fprintf(stderr, "[PAD] controller: %s\n", SDL_GameControllerName(g_pad));
+            return;
+        }
+    }
+}
+
+static float pad_dead(float v)
+{
+    float a = fabsf(v);
+    if (a < 0.18f) return 0.f;
+    float m = (a - 0.18f) / 0.82f;
+    return v < 0 ? -m : m;
+}
+
+static float pad_trigger_norm(int v, int idx)
+{
+    float t = (v + 32768.f) / 65535.f;
+    if (t < 0.f) t = 0.f;
+    if (t > 1.f) t = 1.f;
+    if (!g_trigCalDone) {
+        if (t < g_trigBase[idx]) g_trigBase[idx] = t;
+        float span = 1.f - g_trigBase[idx];
+        t = span > 0.001f ? (t - g_trigBase[idx]) / span : 0.f;
+        if (t < 0.f) t = 0.f;
+        if (t > 1.f) t = 1.f;
+    }
+    return t;
+}
+
+static void pad_refresh()
+{
+    if (!g_pad) return;
+    auto axis = [](SDL_GameControllerAxis a) -> float {
+        float f = SDL_GameControllerGetAxis(g_pad, a) / 32768.f;
+        if (f < -1.f) f = -1.f;
+        if (f > 1.f) f = 1.f;
+        return f;
+    };
+    g_axLX = axis(SDL_CONTROLLER_AXIS_LEFTX);
+    g_axLY = axis(SDL_CONTROLLER_AXIS_LEFTY);
+    g_axRX = axis(SDL_CONTROLLER_AXIS_RIGHTX);
+    g_axRY = axis(SDL_CONTROLLER_AXIS_RIGHTY);
+    g_axLT = pad_trigger_norm(SDL_GameControllerGetAxis(g_pad, SDL_CONTROLLER_AXIS_TRIGGERLEFT), 0);
+    g_axRT = pad_trigger_norm(SDL_GameControllerGetAxis(g_pad, SDL_CONTROLLER_AXIS_TRIGGERRIGHT), 1);
+    if (!g_trigCalDone && ++g_trigCalFrames > 120) g_trigCalDone = true;
+    for (int i = 0; i < 15; i++)
+        g_btn[i] = SDL_GameControllerGetButton(g_pad, (SDL_GameControllerButton)i) != 0;
+}
+
+static bool pad_pressed(int b) { return g_btn[b] && !g_btnPrev[b]; }
+static bool pad_released(int b) { return !g_btn[b] && g_btnPrev[b]; }
+
+static void pad_key_msg(UINT vk, bool down)
+{
+    push_msg(down ? WM_KEYDOWN : WM_KEYUP, vk, MAKELPARAM(1, 0));
+}
+
+static const char* g_kbRows[4] = { "1234567890", "QWERTYUIOP", "ASDFGHJKL", "ZXCVBNM" };
+static int kb_row_len(int r) { return r < 4 ? (int)strlen(g_kbRows[r]) : 4; }
+
+static void kb_activate()
+{
+    if (g_kbRow < 4) {
+        const char* row = g_kbRows[g_kbRow];
+        if (g_kbCol >= (int)strlen(row)) return;
+        char ch = row[g_kbCol];
+        UINT vk = (ch >= 'a' && ch <= 'z') ? (UINT)(ch - 'a' + 'A') : (UINT)(unsigned char)ch;
+        pad_key_msg(vk, true);
+        push_msg(WM_CHAR, (WPARAM)(unsigned char)ch, 0);
+        pad_key_msg(vk, false);
+        return;
+    }
+    if (g_kbCol <= 4) { // SPACE (cols 0..4 of the action row span)
+        pad_key_msg(VK_SPACE, true);
+        push_msg(WM_CHAR, (WPARAM)' ', 0);
+        pad_key_msg(VK_SPACE, false);
+    } else if (g_kbCol <= 6) { // DEL
+        pad_key_msg(VK_BACK, true);
+        push_msg(WM_CHAR, 8, 0);
+        pad_key_msg(VK_BACK, false);
+    } else if (g_kbCol <= 8) { // ENTER
+        pad_key_msg(VK_RETURN, true);
+        pad_key_msg(VK_RETURN, false);
+    } else { // EXIT
+        g_kbActive = false;
+    }
+}
+
+static void pad_keyboard()
+{
+    bool dir[4];
+    dir[0] = g_btn[SDL_CONTROLLER_BUTTON_DPAD_UP] || g_axLY < -0.6f;
+    dir[1] = g_btn[SDL_CONTROLLER_BUTTON_DPAD_DOWN] || g_axLY > 0.6f;
+    dir[2] = g_btn[SDL_CONTROLLER_BUTTON_DPAD_LEFT] || g_axLX < -0.6f;
+    dir[3] = g_btn[SDL_CONTROLLER_BUTTON_DPAD_RIGHT] || g_axLX > 0.6f;
+    static Uint32 lastNav = 0;
+    Uint32 now = SDL_GetTicks();
+    int mv = -1;
+    for (int i = 0; i < 4; i++)
+        if (dir[i] && (!g_kbPrevDir[i] || now - lastNav > 170)) { mv = i; break; }
+    for (int i = 0; i < 4; i++) g_kbPrevDir[i] = dir[i];
+    if (mv >= 0) {
+        lastNav = now;
+        if (mv == 0) g_kbRow = (g_kbRow + 4) % 5;
+        else if (mv == 1) g_kbRow = (g_kbRow + 1) % 5;
+        else if (mv == 2) g_kbCol = (g_kbCol + kb_row_len(g_kbRow) - 1) % kb_row_len(g_kbRow);
+        else g_kbCol = (g_kbCol + 1) % kb_row_len(g_kbRow);
+        if (g_kbCol >= kb_row_len(g_kbRow)) g_kbCol = kb_row_len(g_kbRow) - 1;
+    }
+    if (pad_pressed(SDL_CONTROLLER_BUTTON_A)) kb_activate();
+    if (pad_pressed(SDL_CONTROLLER_BUTTON_B)) {
+        pad_key_msg(VK_BACK, true);
+        push_msg(WM_CHAR, 8, 0);
+        pad_key_msg(VK_BACK, false);
+    }
+}
+
+static void poll_gamepad()
+{
+    if (!g_pad) {
+        static Uint32 lastTry = 0;
+        Uint32 now0 = SDL_GetTicks();
+        if (now0 - lastTry > 2000) { lastTry = now0; pad_open_first(); }
+        if (!g_pad) return;
+    }
+    pad_refresh();
+    Uint32 now = SDL_GetTicks();
+    float dt = g_lastPadMs ? (now - g_lastPadMs) / 1000.f : 0.016f;
+    if (dt > 0.1f) dt = 0.1f;
+    g_lastPadMs = now;
+    const bool gameplay = g_relMouse;
+
+    if (!gameplay && pad_pressed(SDL_CONTROLLER_BUTTON_X)) g_kbActive = !g_kbActive;
+
+    if (g_kbActive && !gameplay) {
+        pad_keyboard();
+    } else if (gameplay) {
+        float dx = pad_dead(g_axRX) * 1500.f * dt;
+        float dy = pad_dead(g_axRY) * 1500.f * dt;
+        if (g_btn[SDL_CONTROLLER_BUTTON_DPAD_LEFT]) dx -= 1100.f * dt;
+        if (g_btn[SDL_CONTROLLER_BUTTON_DPAD_RIGHT]) dx += 1100.f * dt;
+        if (g_btn[SDL_CONTROLLER_BUTTON_DPAD_UP]) dy -= 1100.f * dt;
+        if (g_btn[SDL_CONTROLLER_BUTTON_DPAD_DOWN]) dy += 1100.f * dt;
+        if (dx != 0.f || dy != 0.f) {
+            if (!g_virtInit) {
+                g_virtX = g_logW ? g_logW / 2 : 512;
+                g_virtY = g_logH ? g_logH / 2 : 384;
+                g_virtInit = true;
+            }
+            g_virtX += (int)dx;
+            g_virtY += (int)dy;
+            int maxX = g_logW ? g_logW - 1 : 8191;
+            int maxY = g_logH ? g_logH - 1 : 8191;
+            if (g_virtX < 0) g_virtX = 0;
+            if (g_virtY < 0) g_virtY = 0;
+            if (g_virtX > maxX) g_virtX = maxX;
+            if (g_virtY > maxY) g_virtY = maxY;
+            push_msg(WM_MOUSEMOVE, 0, make_mouse_lparam(g_virtX, g_virtY), g_virtX, g_virtY);
+        }
+        if (pad_pressed(SDL_CONTROLLER_BUTTON_START)) { pad_key_msg(VK_ESCAPE, true); g_lastEscMs = now; }
+        if (pad_released(SDL_CONTROLLER_BUTTON_START)) pad_key_msg(VK_ESCAPE, false);
+        if (pad_pressed(SDL_CONTROLLER_BUTTON_BACK)) pad_key_msg(VK_TAB, true);
+        if (pad_released(SDL_CONTROLLER_BUTTON_BACK)) pad_key_msg(VK_TAB, false);
+        if (pad_pressed(SDL_CONTROLLER_BUTTON_A)) pad_key_msg(VK_RETURN, true);
+        if (pad_released(SDL_CONTROLLER_BUTTON_A)) pad_key_msg(VK_RETURN, false);
+        if (pad_pressed(SDL_CONTROLLER_BUTTON_B)) pad_key_msg('N', true);
+        if (pad_released(SDL_CONTROLLER_BUTTON_B)) pad_key_msg('N', false);
+        if (pad_pressed(SDL_CONTROLLER_BUTTON_Y) && now - g_lastEscMs < 10000) pad_key_msg('R', true);
+        if (pad_released(SDL_CONTROLLER_BUTTON_Y)) pad_key_msg('R', false);
+        if (pad_pressed(SDL_CONTROLLER_BUTTON_RIGHTSHOULDER)) { g_weaponCycle = g_weaponCycle % 6 + 1; pad_key_msg((UINT)('0' + g_weaponCycle), true); }
+        if (pad_released(SDL_CONTROLLER_BUTTON_RIGHTSHOULDER)) pad_key_msg((UINT)('0' + g_weaponCycle), false);
+        if (pad_pressed(SDL_CONTROLLER_BUTTON_LEFTSHOULDER)) { g_weaponCycle = (g_weaponCycle + 4) % 6 + 1; pad_key_msg((UINT)('0' + g_weaponCycle), true); }
+        if (pad_released(SDL_CONTROLLER_BUTTON_LEFTSHOULDER)) pad_key_msg((UINT)('0' + g_weaponCycle), false);
+    } else {
+        float vx = pad_dead(g_axLX) + pad_dead(g_axRX);
+        float vy = pad_dead(g_axLY) + pad_dead(g_axRY);
+        if (g_btn[SDL_CONTROLLER_BUTTON_DPAD_LEFT]) vx -= 0.7f;
+        if (g_btn[SDL_CONTROLLER_BUTTON_DPAD_RIGHT]) vx += 0.7f;
+        if (g_btn[SDL_CONTROLLER_BUTTON_DPAD_UP]) vy -= 0.7f;
+        if (g_btn[SDL_CONTROLLER_BUTTON_DPAD_DOWN]) vy += 0.7f;
+        if (vx != 0.f || vy != 0.f) {
+            if (!g_virtInit) { g_virtX = 512; g_virtY = 384; g_virtInit = true; }
+            g_virtX += (int)(vx * 950.f * dt);
+            g_virtY += (int)(vy * 950.f * dt);
+            if (g_virtX < 0) g_virtX = 0;
+            if (g_virtY < 0) g_virtY = 0;
+            if (g_virtX > 1023) g_virtX = 1023;
+            if (g_virtY > 767) g_virtY = 767;
+            push_msg(WM_MOUSEMOVE, 0, make_mouse_lparam(g_virtX, g_virtY), g_virtX, g_virtY);
+        }
+        if (pad_pressed(SDL_CONTROLLER_BUTTON_A))
+            push_msg(WM_LBUTTONDOWN, MK_LBUTTON, make_mouse_lparam(g_virtX, g_virtY), g_virtX, g_virtY);
+        if (pad_released(SDL_CONTROLLER_BUTTON_A))
+            push_msg(WM_LBUTTONUP, 0, make_mouse_lparam(g_virtX, g_virtY), g_virtX, g_virtY);
+        if (pad_pressed(SDL_CONTROLLER_BUTTON_B))
+            push_msg(WM_RBUTTONDOWN, MK_RBUTTON, make_mouse_lparam(g_virtX, g_virtY), g_virtX, g_virtY);
+        if (pad_released(SDL_CONTROLLER_BUTTON_B))
+            push_msg(WM_RBUTTONUP, 0, make_mouse_lparam(g_virtX, g_virtY), g_virtX, g_virtY);
+    }
+    memcpy(g_btnPrev, g_btn, sizeof(g_btn));
+}
+
+static void pad_fill_keyboard_state(BYTE* st)
+{
+    if (!g_pad) return;
+    pad_refresh();
+    auto setv = [&](int vk) { if (vk >= 0 && vk < 256) st[vk] |= 0x80; };
+    if (g_relMouse) {
+        float lx = pad_dead(g_axLX), ly = pad_dead(g_axLY);
+        if (ly < -0.2f) setv('W');
+        if (ly > 0.2f) setv('S');
+        if (lx < -0.2f) setv('A');
+        if (lx > 0.2f) setv('D');
+        if (fabsf(g_axLX) > 0.92f || fabsf(g_axLY) > 0.92f) setv(VK_SHIFT);
+        if (g_btn[SDL_CONTROLLER_BUTTON_A]) setv(VK_SPACE);
+        if (g_btn[SDL_CONTROLLER_BUTTON_B]) setv(VK_CONTROL);
+        if (g_btn[SDL_CONTROLLER_BUTTON_X]) setv(VK_LMENU);
+        if (g_btn[SDL_CONTROLLER_BUTTON_Y]) setv('B');
+        if (g_axRT > 0.35f) setv(VK_LBUTTON);
+        if (g_axLT > 0.35f) setv(VK_RBUTTON);
+        if (g_btn[SDL_CONTROLLER_BUTTON_START]) setv(VK_ESCAPE);
+        if (g_btn[SDL_CONTROLLER_BUTTON_BACK]) setv(VK_TAB);
+    } else {
+        if (g_btn[SDL_CONTROLLER_BUTTON_A] || g_axRT > 0.35f) setv(VK_LBUTTON);
+        if (g_btn[SDL_CONTROLLER_BUTTON_B] || g_axLT > 0.35f) setv(VK_RBUTTON);
+        if (g_btn[SDL_CONTROLLER_BUTTON_START] || g_btn[SDL_CONTROLLER_BUTTON_Y]) setv(VK_RETURN);
+        if (g_btn[SDL_CONTROLLER_BUTTON_BACK]) setv(VK_TAB);
+    }
+}
+
 static void pump_sdl_events()
 {
+    poll_gamepad();
     SDL_Event ev;
     while (SDL_PollEvent(&ev)) {
         switch (ev.type) {
         case SDL_QUIT:
             push_msg(WM_QUIT, 0, 0);
+            break;
+        case SDL_CONTROLLERDEVICEADDED:
+            if (!g_pad) {
+                g_pad = SDL_GameControllerOpen(ev.cdevice.which);
+                if (g_pad && getenv("CARN_DEBUG_INPUT"))
+                    fprintf(stderr, "[PAD] controller added: %s\n", SDL_GameControllerName(g_pad));
+            }
+            break;
+        case SDL_CONTROLLERDEVICEREMOVED:
+            if (g_pad && ev.cdevice.which == SDL_JoystickInstanceID(SDL_GameControllerGetJoystick(g_pad))) {
+                SDL_GameControllerClose(g_pad);
+                g_pad = nullptr;
+                memset(g_btn, 0, sizeof(g_btn));
+                memset(g_btnPrev, 0, sizeof(g_btnPrev));
+                g_axLX = g_axLY = g_axRX = g_axRY = g_axLT = g_axRT = 0;
+            }
             break;
         case SDL_KEYDOWN: {
             UINT vk = vk_from_scancode(ev.key.keysym.scancode);
@@ -2145,12 +2464,89 @@ static void write_pixel_rgb(HDC hdc, int x, int y, int r, int g, int b)
     }
 }
 
+/* On-screen keyboard overlay (gamepad text entry), drawn into
+ * the window surface right before presentation. Layout mirrors
+ * kb_activate(): 4 character rows + action row (SPACE/DEL/
+ * ENTER/EXIT spans by column). */
+static void draw_keyboard_overlay(HDC hdc, int fx, int fy, int fw, int fh)
+{
+    if (!g_kbActive || !hdc || !hdc->bits) return;
+    int panelH = fh / 3;
+    int panelY = fy + fh - panelH;
+    int cellW = fw / 10;
+    int cellH = panelH / 5;
+    if (cellW < 8 || cellH < 8) return;
+    for (int y = panelY; y < fy + fh && y < hdc->h; y++)
+        for (int x = fx; x < fx + fw && x < hdc->w; x++)
+            if (y >= 0 && x >= 0)
+                fill_pixel_solid(hdc->bits, hdc->pitch, hdc->bpp, x, y, 24, 24, 28);
+    HFONT oldFont = (HFONT)SelectObject(hdc, CreateFontA(18, 0, 0, 0, 0, 0, 0, 0, ANSI_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, DEFAULT_QUALITY, DEFAULT_PITCH, nullptr));
+    SetBkMode(hdc, TRANSPARENT);
+    static const char* actNames[4] = { "SPACE", "DEL", "ENTER", "EXIT" };
+    static const int actCols[4] = { 0, 5, 7, 9 };
+    static const int actSpans[4] = { 5, 2, 2, 1 };
+    for (int r = 0; r < 5; r++) {
+        int len = (r < 4) ? (int)strlen(g_kbRows[r]) : 4;
+        for (int c = 0; c < len; c++) {
+            int cellX, cellW2;
+            char lab[8];
+            const char* label;
+            if (r < 4) {
+                cellX = fx + c * cellW;
+                cellW2 = cellW;
+                lab[0] = g_kbRows[r][c]; lab[1] = 0;
+                label = lab;
+            } else {
+                cellX = fx + actCols[c] * cellW;
+                cellW2 = actSpans[c] * cellW;
+                label = actNames[c];
+            }
+            bool sel = (r == g_kbRow && c == g_kbCol);
+            int rr = sel ? 170 : 52, gg = sel ? 130 : 56, bb = sel ? 40 : 64;
+            for (int y = panelY + r * cellH + 2; y < panelY + (r + 1) * cellH - 2 && y < hdc->h; y++)
+                for (int x = cellX + 2; x < cellX + cellW2 - 2 && x < hdc->w; x++)
+                    if (x >= 0 && y >= 0)
+                        fill_pixel_solid(hdc->bits, hdc->pitch, hdc->bpp, x, y, rr, gg, bb);
+            SetTextColor(hdc, sel ? 0x000000 : 0xE8E8E8);
+            TextOutA(hdc, cellX + cellW2 / 2 - 6, panelY + r * cellH + cellH / 2 - 9, label, (int)strlen(label));
+        }
+    }
+    if (oldFont) SelectObject(hdc, oldFont);
+}
+
 BOOL BitBlt(HDC hdcDest, int xDest, int yDest, int w, int h, HDC hdcSrc, int xSrc, int ySrc, DWORD)
 {
     if (!hdcDest || !hdcSrc || w <= 0 || h <= 0) return FALSE;
     hdc_bind(hdcDest);
     hdc_bind(hdcSrc);
     if (!hdcDest->bits || !hdcSrc->bits) return FALSE;
+    /* Full-frame blits into a smaller window surface (handheld
+     * panels): scale-to-fit with black bars instead of clipping
+     * the right/bottom of the 1024x768 logical frame. */
+    if (hdcDest->window && xDest == 0 && yDest == 0 && xSrc == 0 && ySrc == 0 &&
+        w >= hdcSrc->w && h >= hdcSrc->h &&
+        (hdcDest->w != hdcSrc->w || hdcDest->h != hdcSrc->h)) {
+        float sx = hdcDest->w / (float)hdcSrc->w;
+        float sy = hdcDest->h / (float)hdcSrc->h;
+        float s = sx < sy ? sx : sy;
+        int dw = (int)(hdcSrc->w * s), dh = (int)(hdcSrc->h * s);
+        int ox = (hdcDest->w - dw) / 2, oy = (hdcDest->h - dh) / 2;
+        for (int y = 0; y < hdcDest->h; y++)
+            for (int x = 0; x < hdcDest->w; x++)
+                fill_pixel_solid(hdcDest->bits, hdcDest->pitch, hdcDest->bpp, x, y, 0, 0, 0);
+        for (int yy = 0; yy < dh; yy++) {
+            int sy2 = yy * hdcSrc->h / dh;
+            for (int xx = 0; xx < dw; xx++) {
+                int sx2 = xx * hdcSrc->w / dw;
+                int r, g, b;
+                read_pixel_rgb(hdcSrc, sx2, sy2, r, g, b);
+                write_pixel_rgb(hdcDest, ox + xx, oy + yy, r, g, b);
+            }
+        }
+        if (g_kbActive) draw_keyboard_overlay(hdcDest, ox, oy, dw, dh);
+        SDL_UpdateWindowSurface(hdcDest->window);
+        return TRUE;
+    }
     for (int yy = 0; yy < h; yy++) {
         int dy = yDest + yy, sy = ySrc + yy;
         if (dy < 0 || dy >= hdcDest->h || sy < 0 || sy >= hdcSrc->h) continue;
@@ -2162,6 +2558,8 @@ BOOL BitBlt(HDC hdcDest, int xDest, int yDest, int w, int h, HDC hdcSrc, int xSr
             write_pixel_rgb(hdcDest, dx, dy, r, g, b);
         }
     }
+    if (g_kbActive && hdcDest->window)
+        draw_keyboard_overlay(hdcDest, 0, 0, hdcDest->w, hdcDest->h);
     if (hdcDest->window) SDL_UpdateWindowSurface(hdcDest->window);
     return TRUE;
 }
@@ -2371,6 +2769,12 @@ static SDL_Window* window_of_hdc(HDC hDC)
 BOOL ChoosePixelFormat(HDC hDC, const PIXELFORMATDESCRIPTOR* ppfd)
 {
     (void)hDC;
+#ifdef CARN_GLES
+    /* OpenGL ES 3.0 context (ARM handhelds with KMSDRM/SDL). */
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_ES);
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 0);
+#endif
     SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, ppfd ? ppfd->cDepthBits : 24);
     SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
     SDL_GL_SetAttribute(SDL_GL_RED_SIZE, 8);
@@ -2433,10 +2837,11 @@ int main(int argc, char** argv)
 {
     __argc = argc;
     __argv = argv;
-    if (SDL_Init(SDL_INIT_VIDEO) != 0) {
+    if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMECONTROLLER) != 0) {
         fprintf(stderr, "SDL_Init failed: %s\n", SDL_GetError());
         return 1;
     }
+    pad_open_first();
     std::string cmd;
     for (int i = 1; i < argc; i++) {
         if (i > 1) cmd += ' ';

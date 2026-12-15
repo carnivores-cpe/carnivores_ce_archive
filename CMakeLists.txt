@@ -13,6 +13,23 @@ project(CarnivoresCE CXX)
 set(CMAKE_CXX_STANDARD 14)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
+# OpenGL ES 3.0 renderer path (ARM handhelds without X11/Wayland,
+# e.g. R36H via SDL KMSDRM). Auto-enabled for aarch64 targets; can
+# also be forced on desktop Mesa for testing (-DCARN_GLES=ON).
+if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(aarch64|arm64)$")
+    set(CARN_GLES_DEFAULT ON)
+else()
+    set(CARN_GLES_DEFAULT OFF)
+endif()
+option(CARN_GLES "OpenGL ES 3.0 renderer" ${CARN_GLES_DEFAULT})
+if(CARN_GLES)
+    add_compile_definitions(CARN_GLES)
+    find_library(CARN_GL_LIB NAMES GLESv3 GLESv2 REQUIRED)
+else()
+    set(CARN_GL_LIB GL)
+endif()
+message(STATUS "CARN_GLES=${CARN_GLES} (GL lib: ${CARN_GL_LIB})")
+
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(SDL2 REQUIRED sdl2)
 
@@ -42,7 +59,7 @@ target_include_directories(carnivores_gl PRIVATE
     platform/linux/compat
     platform/linux/third_party
     ${SDL2_INCLUDE_DIRS})
-target_link_libraries(carnivores_gl PRIVATE ${SDL2_LIBRARIES} GL pthread dl m)
+target_link_libraries(carnivores_gl PRIVATE ${SDL2_LIBRARIES} ${CARN_GL_LIB} pthread dl m)
 target_compile_options(carnivores_gl PRIVATE
     -fpermissive -Wno-unknown-pragmas -w)
 # Route raw fopen() calls through the path-translating wrapper in
@@ -66,7 +83,7 @@ target_include_directories(CarnivoresMenu PRIVATE
     platform/linux/compat
     platform/linux/third_party
     ${SDL2_INCLUDE_DIRS})
-target_link_libraries(CarnivoresMenu PRIVATE ${SDL2_LIBRARIES} GL pthread dl m)
+target_link_libraries(CarnivoresMenu PRIVATE ${SDL2_LIBRARIES} ${CARN_GL_LIB} pthread dl m)
 # The menu's audio loader dlopens A_SOFT and resolves symbols from the
 # executable itself (native OpenAL backend) via RTLD_DEFAULT.
 target_link_options(CarnivoresMenu PRIVATE -Wl,--export-dynamic -Wl,--wrap=fopen)

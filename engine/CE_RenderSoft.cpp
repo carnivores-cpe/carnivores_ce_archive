@@ -2315,7 +2315,7 @@ void DrawBloodTrail()
 
 		float sx = VideoCX - (int)(CameraW * rpos.x / rpos.z * 16) / 16.f;
 		float sy = VideoCY + (int)(CameraH * rpos.y / rpos.z * 16) / 16.f;
-		int R = (int)(-19 * CameraW * 0.64f / rpos.z);
+		int R = (int)(-26 * CameraW * 0.64f / rpos.z);
 		if (R < 1) R = 1;
 		if (R > 7) R = 7;
 		int cxp = (int)sx, cyp = (int)sy;

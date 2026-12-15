@@ -2,6 +2,9 @@
 artifacts/
 build/
 build-linux/
+build-es/
+build-arm64/
+dist-r36h/
 BUILD/obj/
 .idea/
 
