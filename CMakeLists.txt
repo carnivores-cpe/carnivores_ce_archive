@@ -70,7 +70,11 @@ target_include_directories(carnivores_gl PRIVATE
     platform/linux/third_party
     ${SDL2_INCLUDE_DIRS})
 if(DEFINED CARN_SYSROOT)
-    target_include_directories(carnivores_gl PRIVATE ${CARN_SYSROOT}/usr/include)
+    # usr/include/aarch64-linux-gnu holds Debian's multiarch-split
+    # headers (e.g. SDL2/_real_SDL_config.h behind SDL2/SDL_config.h).
+    target_include_directories(carnivores_gl PRIVATE
+        ${CARN_SYSROOT}/usr/include
+        ${CARN_SYSROOT}/usr/include/aarch64-linux-gnu)
 endif()
 target_link_libraries(carnivores_gl PRIVATE ${SDL2_LIBRARIES} ${CARN_GL_LIB} pthread dl m)
 target_compile_options(carnivores_gl PRIVATE
@@ -97,7 +101,9 @@ target_include_directories(CarnivoresMenu PRIVATE
     platform/linux/third_party
     ${SDL2_INCLUDE_DIRS})
 if(DEFINED CARN_SYSROOT)
-    target_include_directories(CarnivoresMenu PRIVATE ${CARN_SYSROOT}/usr/include)
+    target_include_directories(CarnivoresMenu PRIVATE
+        ${CARN_SYSROOT}/usr/include
+        ${CARN_SYSROOT}/usr/include/aarch64-linux-gnu)
 endif()
 target_link_libraries(CarnivoresMenu PRIVATE ${SDL2_LIBRARIES} ${CARN_GL_LIB} pthread dl m)
 # The menu's audio loader dlopens A_SOFT and resolves symbols from the
