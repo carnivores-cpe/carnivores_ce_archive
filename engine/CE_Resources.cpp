@@ -1605,7 +1605,7 @@ void ReInitGame()
 	PrintLog("ReInitGame();\n");
 	PlaceHunter();
 	if (TrophyMode)	PlaceTrophy();    
-	           else PlaceCharacters();    
+	           else PlaceCharacters();
 
     LoadCharacters();
 

@@ -20,6 +20,9 @@ static float MouseMoveDX = 0;
 static float MouseMoveDY = 0;
 static POINT g_lastMousePt = { 0, 0 };
 static BOOL  g_haveLastMousePt = FALSE;
+// Set when the show/aim key stows the weapon: blocks aim zoom
+// until the key is released (no zoom flash on the stow press).
+static BOOL  s_aimSuppress = FALSE;
 static LONG  g_rawInputEvents = 0;
 static LONG  g_mouseMoveEvents = 0;
 
@@ -726,9 +729,12 @@ SKIPWIND:
 		  float weapXOff = wptr->xplace;
 		  float weapYOff = wptr->yplace;
 		  // == Process Sprint Animation
-		  if ((SprintMode || MeleeTime > 0) && wptr->ironsights != 100) {
+		  // (Removed for sprint: weapon must be stowed to sprint
+		  // and sprinting blocks raising it, so there is no
+		  // sprint carry pose. Melee still uses state 99.)
+		  if (MeleeTime > 0 && wptr->ironsights != 100) {
 			  wptr->ironsights = 99;
-		  } else if (!SprintMode && MeleeTime == 0 && wptr->ironsights == 100 || wptr->ironsights == 99) {
+		  } else if (MeleeTime == 0 && (wptr->ironsights == 100 || wptr->ironsights == 99)) {
 			  wptr->ironsights = 1;
 		  }
 
@@ -1020,12 +1026,11 @@ void ToggleRunMode()
 }
 
 void EnableSprint() {
-	// == Added 4.13.09 by Adelphospro == //
-	// Enables Sprint Mode feature after some 
-	// preliminary tests are passed, such as energy and health level check
-	if (!SWIM && !CrouchMode && MyEnergy >= (MAX_ENERGY*.15) && (VSpeed != 0 || SSpeed != 0) /*&& !YSpeed*/) {
+	// Sprint has no stamina gate (it lasts while Shift is held)
+	// and no sprint weapon-carry animation: the weapon must be
+	// stowed to sprint, and sprinting blocks raising it.
+	if (!SWIM && !CrouchMode && !Weapon.state && (VSpeed != 0 || SSpeed != 0) /*&& !YSpeed*/) {
 		SprintMode = TRUE;
-		Weapon.ironsights = 99;
 	}
 }
 
@@ -1257,7 +1262,7 @@ LONG APIENTRY MainWndProc( HWND hWnd, UINT message, UINT wParam, LONG lParam)
 			TargetWeapon = w;
 			if (!Weapon.state) 
 				CurrentWeapon = TargetWeapon;
-			HideWeapon();
+			if (!SprintMode || Weapon.state) HideWeapon(); // no raising while sprinting
 			break; 
 						  }
 
@@ -1750,7 +1755,7 @@ void ProcessPlayerMovement()
    /* == FEATURE: SprintMode core application system here == */
    if (SprintMode) {
 	   // == ADP -> Preform Checks to force a detoggle of sprint mode...
-	   if (SWIM || CrouchMode || MyEnergy <= 0 || (VSpeed == 0 && SSpeed == 0) || YSpeed > 600) {
+	   if (SWIM || CrouchMode || (VSpeed == 0 && SSpeed == 0) || YSpeed > 600) {
 		   DisableSprint();
 	   } else {
 		   // == Now Apply Sprinting if hunter passed checks
@@ -1758,8 +1763,8 @@ void ProcessPlayerMovement()
 		   if (VSpeed <-1.00f * CHEAT_MULTFACTOR) VSpeed =-1.00f * CHEAT_MULTFACTOR;
 		   if (SSpeed > 1.00f * CHEAT_MULTFACTOR) SSpeed = 1.00f * CHEAT_MULTFACTOR;
 		   if (SSpeed <-1.00f * CHEAT_MULTFACTOR) SSpeed =-1.00f * CHEAT_MULTFACTOR;
-		   // == Drain Energy
-		   MyEnergy-=TimeDt*10;
+		   // No stamina drain: sprinting continues while Shift
+		   // is held (retail pace).
 	   }
    }
 	   
@@ -1778,9 +1783,19 @@ void ProcessPlayerMovement()
 	   // press, not oscillate raise/lower while held.
 	   static BOOL s_prevShowKey = FALSE;
 	   BOOL showNow = KeyHeld(KeyMap.fkShow);
-	   if (showNow && !s_prevShowKey) HideWeapon();
+	   if (showNow && !s_prevShowKey) {
+		   int prevState = Weapon.state;
+		   // While sprinting the weapon stays stowed: raising
+		   // it requires stopping the sprint first (stowing a
+		   // drawn weapon is always allowed).
+		   if (!SprintMode || Weapon.state) HideWeapon();
+		   // Stowing via the aim key must not flash into aim
+		   // zoom on the same press: suppress aim until release.
+		   if (prevState == 2 && Weapon.state == 3) s_aimSuppress = TRUE;
+	   }
 	   s_prevShowKey = showNow;
    }
+   if (!KeyHeld(KeyMap.fkAim)) s_aimSuppress = FALSE;
 
    if (BINMODE) {
 	   if (KeyboardState[VK_ADD     ] & 128) BinocularPower+=BinocularPower * TimeDt / 4000.f;
@@ -1979,7 +1994,7 @@ void ProcessControls()
    // Aim only once the weapon is fully drawn (state 2): with the aim
    // key also bound to weapon show (right mouse), a tap that draws
    // the weapon must not flash straight into the aim zoom.
-   if (!USE_MELEE && KeyHeld(KeyMap.fkAim) && Weapon.state == 2) {
+   if (!USE_MELEE && KeyHeld(KeyMap.fkAim) && Weapon.state == 2 && !s_aimSuppress) {
 	   //-> If player is pressing aim key and not in aim, then go aim. Else, return to rest or stay in position
 	   if (Weapon.ironsights != 2 && Weapon.ironsights != 3 && WeapInfo[CurrentWeapon].Optic != 1)
 		   // if weapon is not going aim and is not in aim, then go aim
@@ -2017,7 +2032,9 @@ void ProcessControls()
 
    if (KeyHeld(KeyMap.fkJump)) KeyFlags+=kfJump;   
    
-   if (KeyHeld(KeyMap.fkCall)) 
+   // Retail call key is Left Alt; older saves bind 'C' instead.
+   // Accept either so the call works regardless of save vintage.
+   if (KeyHeld(KeyMap.fkCall) || KeyHeld(VK_LMENU)) 
 	 if (!(_KeyFlags & kfCall)) KeyFlags+=kfCall;
 
    DeltaT = (float)TimeDt / 1000.f;
@@ -2499,7 +2516,8 @@ void ProcessGame()
 	if (DEBUG) ShotsLeft[CurrentWeapon] = WeapInfo[CurrentWeapon].Shots-1;
     
 	DrawScene();  
-	
+	DrawBloodTrail();
+
 	if (!TrophyMode)
      if (MapMode) DrawHMap();
 

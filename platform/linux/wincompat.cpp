@@ -1105,6 +1105,9 @@ static bool g_virtInit = false;
  * be ineffective and their echoes arrive duplicated with stale
  * deltas that no absolute-position check can tell apart. */
 static bool g_relMouse = false;
+/* Motion events to discard right after engaging relative mode
+ * (the grab warp can surface as a bogus large delta under XWayland). */
+static int g_relSkip = 0;
 static int g_warpX = -1, g_warpY = -1;      /* pending warp target (window-relative phys) */
 
 BOOL GetCursorPos(POINT* lpPoint)
@@ -1186,7 +1189,7 @@ BOOL ClipCursor(const RECT* lpRect)
         if (!g_relMouse) {
             SDL_SetRelativeMouseMode(SDL_TRUE);
             g_relMouse = SDL_GetRelativeMouseMode() == SDL_TRUE;
-            if (g_relMouse) g_virtInit = false;
+            if (g_relMouse) { g_virtInit = false; g_relSkip = 2; }
         }
     } else {
         if (g_relMouse) {
@@ -1455,6 +1458,7 @@ static void pump_sdl_events()
              * it proved unreliable under XWayland. */
             int adjx = ev.motion.xrel, adjy = ev.motion.yrel;
             if (g_relMouse) {
+                if (g_relSkip > 0) { g_relSkip--; break; }
                 /* Pure relative deltas: accumulate into the virtual
                  * cursor and emit. No warp echoes exist in this
                  * mode; absolute x/y stay pinned at the center. */

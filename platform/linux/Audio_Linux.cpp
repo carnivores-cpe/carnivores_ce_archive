@@ -39,7 +39,7 @@ typedef struct ALCcontext ALCcontext;
 #define AL_MIN_GAIN 0x100D
 #define AL_MAX_GAIN 0x100E
 #define AL_SOURCE_RELATIVE 0x202
-#define AL_SOURCE_STATE 0x1012
+#define AL_SOURCE_STATE 0x1010
 #define AL_PLAYING 0x1012
 #define AL_STOPPED 0x1014
 #define AL_ORIENTATION 0x1011
@@ -392,7 +392,17 @@ void WINAPI SetAmbient3d(int length, short int* lpdata, float cx, float cy, floa
     {
         float dx = cx - g_camX, dy = cy - g_camY, dz = cz - g_camZ;
         float dist = sqrtf(dx * dx + dy * dy + dz * dz);
-        p_alSourcef(g_ambient3dSource, AL_GAIN, 0.70f * dist_attenuation(dist));
+        float g3 = 0.70f * dist_attenuation(dist);
+        p_alSourcef(g_ambient3dSource, AL_GAIN, g3);
+        static int dbgAmbLeft = -1;
+        if (dbgAmbLeft < 0) dbgAmbLeft = getenv("CARN_DEBUG_AUDIO") ? 12 : 0;
+        if (dbgAmbLeft > 0) {
+            dbgAmbLeft--;
+            ALint st = 0;
+            p_alGetSourcei(g_ambient3dSource, AL_SOURCE_STATE, &st);
+            fprintf(stderr, "[DIAG][AUDIO] ambient3d dist=%.0f gain=%.3f state=0x%X pos=(%.0f,%.0f,%.0f)\n",
+                    (double)dist, (double)g3, (unsigned)st, (double)cx, (double)cy, (double)cz);
+        }
     }
     p_alSource3f(g_ambient3dSource, AL_POSITION, cx, cy, cz);
     ALint state = 0;
@@ -454,6 +464,17 @@ void WINAPI AddVoice3dv(int length, short int* lpdata, float cx, float cy, float
     p_alSourcef(src, AL_GAIN, gain);
     p_alSourcef(src, AL_PITCH, 1.0f);
     p_alSourcePlay(src);
+    {
+        static int dbgStateLeft = -1;
+        if (dbgStateLeft < 0) dbgStateLeft = getenv("CARN_DEBUG_AUDIO") ? 40 : 0;
+        if (dbgStateLeft > 0) {
+            dbgStateLeft--;
+            ALint st = 0;
+            p_alGetSourcei(src, AL_SOURCE_STATE, &st);
+            fprintf(stderr, "[DIAG][AUDIO] post-play state=0x%X (PLAYING=0x1012 STOPPED=0x1014) gain=%.3f\n",
+                    (unsigned)st, (double)gain);
+        }
+    }
     pthread_mutex_unlock(&g_audioMutex);
 }
 

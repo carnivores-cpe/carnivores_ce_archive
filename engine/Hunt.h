@@ -562,6 +562,7 @@ void DrawTPlaneClip(BOOL);
 void ClearVideoBuf();
 void DrawTrophyText(int, int);
 void DrawHMap();
+void DrawBloodTrail();
 void RenderCharacter(int);
 void RenderShip();
 void RenderPlayer(int);
