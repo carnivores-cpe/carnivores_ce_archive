@@ -45,6 +45,14 @@ cd build-arm64
 SDL_VIDEODRIVER=kmsdrm ./CarnivoresMenu
 ```
 
+The packaged build (`./build-r36.sh` on the PC) produces a
+`dist-r36h/` folder ready to copy to the SD card, with bundled
+runtime libs (real files, no symlinks — SD cards don't support
+them) and a PortMaster-style **`Carnivores 2.sh`** launcher
+(logs to `log.txt`, sets up KMSDRM/audio env, performance
+governor, kills the `gptokeyb` translator since this port reads
+the gamepad natively via SDL).
+
 The launcher starts the game for you (HUNT button). If your SDL2
 build auto-selects KMSDRM when `DISPLAY`/`WAYLAND_DISPLAY` are
 unset, the env var is optional. Audio needs `libopenal.so.1` at

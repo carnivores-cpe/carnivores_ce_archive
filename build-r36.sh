@@ -11,9 +11,10 @@
 #   BUILD_DIR      build directory          (default build-arm64)
 #   OUT_DIR        package output directory (default dist-r36h)
 #
-# Result: dist-r36h/ with both executables, bundled SDL2/OpenAL libs,
-# the HUNTDAT data and a run.sh launcher. Copy the whole folder to
-# the console's SD card and run ./run.sh there.
+# Result: dist-r36h/ with both executables, bundled SDL2/OpenAL libs
+# (real files, no symlinks - SD cards do not support them), the
+# HUNTDAT data and a "Carnivores 2.sh" PortMaster-style launcher.
+# Copy the whole folder to the console's SD card and run it there.
 set -euo pipefail
 
 cd "$(dirname "$0")"
@@ -120,13 +121,17 @@ rm -rf "$OUT_DIR"
 mkdir -p "$OUT_DIR/lib"
 cp "$BUILD_DIR/carnivores_gl" "$BUILD_DIR/CarnivoresMenu" "$OUT_DIR/"
 
-# Bundled runtime libs (used via LD_LIBRARY_PATH in run.sh). The
-# device's own libdrm/libgbm/GPU drivers are still required.
-for lib in libSDL2-2.0.so.0* libopenal.so.1* libpulse*.so* libXcursor*.so* \
-           libXi*.so* libXrandr*.so* libXss*.so* libwayland*.so* \
-           libxkbcommon*.so* libdecor*.so* libasound*.so*; do
-    # shellcheck disable=SC2086
-    cp -a $SYSLIB/$lib "$OUT_DIR/lib/" 2>/dev/null || true
+# Bundled runtime libs (used via LD_LIBRARY_PATH in the launcher).
+# SD cards (FAT32/exFAT) do NOT support symlinks, so libs are copied
+# dereferenced (real file content) under their SONAME names.
+# The device's own libdrm/libgbm/GPU drivers are still required.
+for soname in libSDL2-2.0.so.0 libopenal.so.1 libpulse.so.0 \
+              libXcursor.so.1 libXi.so.6 libXrandr.so.2 libXss.so.1 \
+              libwayland-client.so.0 libwayland-cursor.so.0 libwayland-egl.so.1 \
+              libxkbcommon.so.0 libdecor-0.so.0 libasound.so.2; do
+    if [ -e "$SYSLIB/$soname" ]; then
+        cp -L "$SYSLIB/$soname" "$OUT_DIR/lib/$soname" || true
+    fi
 done
 
 log "Copiando HUNTDAT ($HUNTDAT_SRC)..."
@@ -138,15 +143,71 @@ else
     cp -aL "$HUNTDAT_SRC/." "$OUT_DIR/HUNTDAT/"
 fi
 
-cat > "$OUT_DIR/run.sh" <<'EOF'
-#!/bin/sh
-# Carnivores CE - launcher para o R36H (KMSDRM + OpenGL ES)
-cd "$(dirname "$0")"
+cat > "$OUT_DIR/Carnivores 2.sh" <<'EOF'
+#!/bin/bash
+# PORTMASTER: Carnivores 2.sh
+# Carnivores CE - port nativo ARM64 (OpenGL ES + KMSDRM, SDL2 gamepad)
+# Controles completos do gamepad: ver README-R36H.md na raiz do repo.
+# Este port le o controle direto via SDL (sem teclado/mouse), por
+# isso o gptokeyb e encerrado abaixo para nao traduzir botoes 2x.
+
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+cd "$SCRIPT_DIR" || exit 1
+export GAMEDIR="$SCRIPT_DIR"
+export CONFDIR="$SCRIPT_DIR"
+export SAVEDIR="$SCRIPT_DIR"
+
+# --- log (padrao PortMaster: tudo em log.txt na pasta do jogo) ---
+LOGFILE="$SCRIPT_DIR/log.txt"
+exec > >(tee -a "$LOGFILE") 2>&1
+echo "=================================================="
+echo "Carnivores 2 (port R36H) - $(date '+%Y-%m-%d %H:%M:%S')"
+echo "Pasta: $SCRIPT_DIR"
+echo "SDL_VIDEODRIVER=${SDL_VIDEODRIVER:-kmsdrm (padrao)}"
+
+# --- ambiente de video/audio (KMSDRM + ES, sem X11/Wayland) ---
 export SDL_VIDEODRIVER="${SDL_VIDEODRIVER:-kmsdrm}"
-export LD_LIBRARY_PATH="$PWD/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
-exec ./CarnivoresMenu "$@"
+export SDL_AUDIODRIVER="${SDL_AUDIODRIVER:-pulse}"
+export LD_LIBRARY_PATH="$SCRIPT_DIR/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+
+# --- controles: nativos via SDL, dispensa o gptokeyb ---
+pkill -f gptokeyb 2>/dev/null || true
+pkill -x carnivores_gl 2>/dev/null || true
+
+# --- governor de CPU em performance durante o jogo (best effort) ---
+GOV_FILE=/sys/devices/system/cpu/cpu0/cpufreq/scaling_governor
+GOV_OLD=""
+if [ -w "$GOV_FILE" ]; then
+    GOV_OLD="$(cat "$GOV_FILE" 2>/dev/null || true)"
+    echo performance > "$GOV_FILE" 2>/dev/null || true
+fi
+restore_governor() {
+    if [ -n "$GOV_OLD" ] && [ -w "$GOV_FILE" ]; then
+        echo "$GOV_OLD" > "$GOV_FILE" 2>/dev/null || true
+    fi
+}
+trap restore_governor EXIT
+
+echo "Iniciando CarnivoresMenu (launcher)..."
+./CarnivoresMenu "$@"
+CODE=$?
+echo "CarnivoresMenu encerrou com codigo $CODE"
+exit "$CODE"
 EOF
-chmod +x "$OUT_DIR/run.sh"
+chmod +x "$OUT_DIR/Carnivores 2.sh"
+
+# SD cards (FAT32/exFAT) do not support symlinks: replace any link
+# left in the package with a real copy of its target.
+while IFS= read -r link; do
+    target="$(readlink -f "$link" || true)"
+    if [ -n "$target" ] && [ -e "$target" ]; then
+        rm -f "$link"
+        cp -L "$target" "$link"
+    fi
+done < <(find "$OUT_DIR" -type l)
+if find "$OUT_DIR" -type l | grep -q .; then
+    die "symlinks restantes no pacote (cartao SD nao suporta): remova manualmente"
+fi
 
 log "Pacote pronto:"
 du -sh "$OUT_DIR"
@@ -155,7 +216,7 @@ cat <<'EOF'
 
 Copie TODA a pasta dist-r36h/ para o cartao do console e rode:
 
-    ./run.sh
+    "./Carnivores 2.sh"
 
 Controles do gamepad e detalhes em README-R36H.md.
 EOF
