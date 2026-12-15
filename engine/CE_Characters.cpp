@@ -3451,12 +3451,12 @@ TBEGIN:
               
    if (NewPhase) {
 	   if (cptr->Phase == DIM_FLY) 
-		   if (cptr->pos.y > GetLandH(cptr->pos.x, cptr->pos.z) + 2800) 
+		   if (cptr->pos.y > GetLandH(cptr->pos.x, cptr->pos.z) + 3500) 
 			   cptr->Phase = DIM_FLYP;
 		   else ;
 			   else
 	   if (cptr->Phase == DIM_FLYP) 
-		   if (cptr->pos.y < GetLandH(cptr->pos.x, cptr->pos.z) + 1800) 
+		   if (cptr->pos.y < GetLandH(cptr->pos.x, cptr->pos.z) + 2250) 
 			   cptr->Phase = DIM_FLY;
    }
       
@@ -3522,7 +3522,7 @@ TBEGIN:
    if (drspd > pi / 2.f) curspeed*=2.f - 2.f*drspd / pi;
 
    if (cptr->Phase == DIM_FLY)
-    DeltaFunc(cptr->pos.y, GetLandH(cptr->pos.x, cptr->pos.z)+4048, TimeDt / 6.f);
+    DeltaFunc(cptr->pos.y, GetLandH(cptr->pos.x, cptr->pos.z)+5050, TimeDt / 6.f);
    else
 	DeltaFunc(cptr->pos.y, GetLandH(cptr->pos.x, cptr->pos.z), TimeDt / 16.f);
    

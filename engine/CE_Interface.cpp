@@ -149,7 +149,11 @@ void UpdateLoadingWindow()
 void StartLoading()
 {
   LoadPictureTGA(LoadWall,   "HUNTDAT\\MENU\\loading.tga");
-  SetWindowPos(hwndMain, HWND_TOP, (GetSystemMetrics(SM_CXSCREEN) - LoadWall.W)/2, 
+  HWND insertAfter = HWND_TOP;
+#ifdef _gl
+  if (!g_Windowed) insertAfter = HWND_TOPMOST; // keep splash above other windows
+#endif
+  SetWindowPos(hwndMain, insertAfter, (GetSystemMetrics(SM_CXSCREEN) - LoadWall.W)/2,
 	                               (GetSystemMetrics(SM_CYSCREEN) - LoadWall.H/2)/2, LoadWall.W, LoadWall.H/2,
 								   SWP_SHOWWINDOW);
 }
@@ -183,7 +187,20 @@ void SetVideoMode(int W, int H)
    CameraW = (float)VideoCX*1.25f;
    CameraH = CameraW * (WinH * 1.3333f / WinW);
    
-   SetWindowPos(hwndMain, HWND_TOP, 0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN), SWP_SHOWWINDOW);
+   if (g_Windowed) {
+      // Normal window centered on the primary display at WinW x WinH.
+      int wx = (GetSystemMetrics(SM_CXSCREEN) - WinW) / 2;
+      int wy = (GetSystemMetrics(SM_CYSCREEN) - WinH) / 2;
+      if (wx < 0) wx = 0;
+      if (wy < 0) wy = 0;
+      SetWindowPos(hwndMain, HWND_TOP, wx, wy, WinW, WinH, SWP_SHOWWINDOW);
+   } else {
+      // Use W/H directly, not SM_CXSCREEN: immediately after a
+      // ChangeDisplaySettings mode switch the metrics can still report
+      // 0/stale values, which sized the window to nothing (invisible
+      // game with switched resolution and audible sound).
+      SetWindowPos(hwndMain, HWND_TOP, 0, 0, W, H, SWP_SHOWWINDOW);
+   }
    SetCursorPos(VideoCX, VideoCY);
    
    LoDetailSky =(W>400);

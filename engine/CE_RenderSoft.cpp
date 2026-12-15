@@ -2227,12 +2227,21 @@ void _memcpy(void* daddr, void* saddr, int count)
 
 void DrawPicture(int x, int y, TPicture &pic)
 {
-	for (int yy=0; yy<pic.H; yy++)
-		if ( (yy+y>=0) && (yy+y < WinH) ) {
-			memcpy( (WORD*)lpVideoBuf + ((yy+y)<<10) + x,
-				pic.lpImage + yy*pic.W,
-				pic.W<<1);
-		}
+	// Clip on all sides: callers center pictures that may be larger
+	// than the window (e.g. the 800x600 menu background on a 640x480
+	// screen), which previously wrote outside the DIB rows.
+	int sx = 0, sy = 0, dx = x, dy = y;
+	if (dx < 0) { sx = -dx; dx = 0; }
+	if (dy < 0) { sy = -dy; dy = 0; }
+	int w = pic.W - sx;
+	if (dx + w > WinW) w = WinW - dx;
+	if (w <= 0 || dx >= WinW || dy >= WinH) return;
+	for (int yy = 0; yy < pic.H - sy; yy++) {
+		if (dy + yy >= WinH) break;
+		memcpy( (WORD*)lpVideoBuf + ((dy+yy)<<10) + dx,
+			pic.lpImage + (yy+sy)*pic.W + sx,
+			w<<1);
+	}
 }
 
 
@@ -2286,11 +2295,17 @@ void DrawCircle(int cx, int cy, int R)
 
 void DrawHMap()
 {
-   //if (WinH < 280) return; 
-	if (!Weapon.state)
-		DrawPicture((WinW-MapPic.W/2)-MapPic.W/2, 128 - MapPic.H/2, MapPic);	
-   int xx = (WinW-MapPic.W/2) - 128 + (CCX>>2);
-   int yy = 128 - 128 + (CCY>>2)+6;
+   //if (WinH < 280) return;
+   // Weapon drawn: no map at all - neither frame nor markers.
+   if (Weapon.state) return;
+   // Centered on screen (original formula placed it top-right).
+   int picX = (WinW - MapPic.W) / 2;
+   int picY = (WinH - MapPic.H) / 2;
+	DrawPicture(picX, picY, MapPic);
+   // Marker offsets are those of the generated land rect inside the
+   // frame (+11,+23 in GenerateMapImage): CCX>>2 / pos/1024 span 0..255.
+   int xx = picX + 11 + (CCX>>2);
+   int yy = picY + 23 + (CCY>>2);
 
    if (yy>0 || yy<WinH) {      
      DrawCircle(xx, yy, 17);
@@ -2315,8 +2330,8 @@ void DrawHMap()
 
    if (! (TargetDino & (1<<Characters[c].AI)) && Characters[c].AI != AI_PLAYERS ) continue;
    if (!Characters[c].Health) continue;
-   xx = (WinW-MapPic.W/2) - 128 + (int)Characters[c].pos.x / 1024;
-   yy = 128 - 128 + (int)Characters[c].pos.z / 1024;
+   xx = picX + 11 + (int)Characters[c].pos.x / 1024;
+   yy = picY + 23 + (int)Characters[c].pos.z / 1024;
    if (yy<=0 || yy>=WinH) continue;
    if (xx<=0 || xx>=WinW) continue;
    int color_code = 30;
@@ -2814,15 +2829,17 @@ void Init3DHardware()
 
 
 void Activate3DHardware()
-{ 
+{
+   if (WinW <= 0 || WinH <= 0) { WinW = 640; WinH = 480; }
    SetVideoMode(WinW, WinH);
 
    DWORD cl = DDSCL_EXCLUSIVE|DDSCL_FULLSCREEN;
-   
+
 #ifdef _DEBUG
    cl = DDSCL_NORMAL;
 #endif
-   
+   if (g_Windowed) cl = DDSCL_NORMAL; // -window: no exclusive fullscreen
+
    HRESULT hres = lpDD->SetCooperativeLevel( hwndMain, cl);
    if( hres != DD_OK )  {
 	  wsprintf(logt, "SetCooperativeLevel Error: %Xh\n", hres);
@@ -2831,12 +2848,14 @@ void Activate3DHardware()
    }
    PrintLog("SetCooperativeLevel: Ok\n");
 
-   hres = lpDD->SetDisplayMode( WinW, WinH, 16);        
-	
-   if (hres != DD_OK) {
-	 wsprintf(logt, "DDRAW: Error set video mode %dx%d\n", WinW, WinH);
-     PrintLog(logt);
-    }
+   if (!g_Windowed) {
+      hres = lpDD->SetDisplayMode( WinW, WinH, 16);
+
+      if (hres != DD_OK) {
+	     wsprintf(logt, "DDRAW: Error set video mode %dx%d\n", WinW, WinH);
+         PrintLog(logt);
+      }
+   }
 }
 
 void ShutDown3DHardware()

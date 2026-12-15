@@ -62,16 +62,22 @@ typedef struct tagMAMBIENT {
 void  AddVoice(int, short int*);
 void  AddVoicev(int, short int*);
 void  AddVoice3d(int, short int*, float, float, float);
-void  AddVoice3dv(int, short int*, float, float, float, int);
+// Exported through A_SOFT.DLL and called from the engine through WINAPI
+// (__stdcall) function pointers in Audio_DLL.cpp, so these must be WINAPI
+// too. A __cdecl callee does not pop its arguments, which corrupts the
+// caller's stack on every sound/camera call.
+void WINAPI AddVoice3dv(int, short int*, float, float, float, int);
 
-void SetAmbient(int, short int*, int);
-void SetAmbient3d(int, short int*, float, float, float);
-void SetAmbient3d(int, short int*, float, float, float, int);
+void WINAPI SetAmbient(int, short int*, int);
+void WINAPI SetAmbient3d(int, short int*, float, float, float);
+void WINAPI SetAmbient3d(int, short int*, float, float, float, int);
 // void InitAudioSystem(HWND);
 void WINAPI InitAudioSystem(HWND, HANDLE); // alacn
 
 int  ProcessAudio( void );
-void AudioSetCameraPosition( float, float, float,  float, float);
+// Exported name in dsdll.def/Audio.cpp is AudioSetCameraPos (the old
+// "AudioSetCameraPosition" declaration never matched any definition).
+void WINAPI AudioSetCameraPos( float, float, float,  float, float);
 void WINAPI AudioStop();
 
 

@@ -1,0 +1,12 @@
+# Modern build output (contains binaries and the local HUNTDAT data copy)
+artifacts/
+build/
+BUILD/obj/
+.idea/
+
+# Backup copies left behind by diagnostic patch scripts
+*.bak
+
+# Visual Studio per-user state
+*.user
+.vs/

@@ -15,7 +15,12 @@ LPVOID _HeapAlloc(HANDLE hHeap,
 	//LPVOID res = VirtualAllocEx(hHeap,0,dwBytes,MEM_RESERVE,PAGE_EXECUTE_READWRITE);
    //wsprintf(logt, "[Heap] Flags: %x, Size: %x",dwFlags,dwBytes );
    //PrintLog(logt);
-   LPVOID res = HeapAlloc(GetProcessHeap(), 
+   // Allocate from the heap that _HeapFree()/HeapFree() will release to
+   // (the HeapCreate heap in CE_Game.cpp). Allocating from
+   // GetProcessHeap() here while _HeapFree uses hHeap passed the wrong
+   // heap a foreign pointer, corrupting the heap (0xC0000374) on the
+   // first re-load/free of a picture or model (e.g. MapPic).
+   LPVOID res = HeapAlloc(hHeap,
                           dwFlags | HEAP_ZERO_MEMORY,
                           dwBytes);
 	if (!res) {
@@ -546,7 +551,10 @@ void DATASHIFT(WORD* d, int cnt)
 
 void ApplyAlphaFlags(WORD* tptr, int cnt)
 {
-#ifdef _soft
+#if defined(_soft) || defined(_gl)
+	// OpenGL recovers DATASHIFTed (565) texels by shifting back; the
+	// 0x8000 alpha flag would be read as the red MSB, so skip it like
+	// the software build (GL alpha comes from texel==0 / vertex ALPHA).
 #else
 	for (int w=0; w<cnt; w++)
 		*(tptr+w)|=0x8000;
@@ -706,7 +714,7 @@ void LoadModel(TModel* &mptr)
 	ReadFile( hfile, &mptr->TextureSize, 4,         &l, NULL );
 	ReadFile( hfile, mptr->gFace,        mptr->FCount<<6, &l, NULL );
 	ReadFile( hfile, mptr->gVertex,      mptr->VCount<<4, &l, NULL );
-	ReadFile( hfile, gObj,               OCount*48, &l, NULL );
+	ReadFile( hfile, gObj,               OCount*48, &l, NULL );
 
 	if (HARD3D) CalcLights(mptr);
 
@@ -729,7 +737,7 @@ void LoadModel(TModel* &mptr)
      mptr->gVertex[v].z*=-2.f;
     }
 
-	CorrectModel(mptr);
+	CorrectModel(mptr);
         
     DATASHIFT(mptr->lpTexture, mptr->TextureSize);
 }
@@ -774,7 +782,7 @@ void LoadModelEx(TModel* &mptr, char* FName)
 #ifndef _dx9
    mptr = (TModel*) _HeapAlloc(Heap, 0, sizeof(TModel));
 #else
-  mptr = new TModel;
+  mptr = (TModel*) _HeapAlloc(Heap, 0, sizeof(TModel));
 #endif
 
 	PrintLog("ReadInto...\n");
@@ -784,7 +792,7 @@ void LoadModelEx(TModel* &mptr, char* FName)
 	ReadFile( hfile, &mptr->TextureSize, 4,         &l, NULL );
 	ReadFile( hfile, mptr->gFace,        mptr->FCount<<6, &l, NULL );
 	ReadFile( hfile, mptr->gVertex,      mptr->VCount<<4, &l, NULL );
-	ReadFile( hfile, gObj,               OCount*48, &l, NULL );
+	ReadFile( hfile, gObj,               OCount*48, &l, NULL );
 
 	PrintLog("LoadTextures...\n");
     int ts = mptr->TextureSize;
@@ -795,7 +803,7 @@ void LoadModelEx(TModel* &mptr, char* FName)
 #ifndef _dx9
     mptr->lpTexture = (WORD*) _HeapAlloc(Heap, 0, mptr->TextureSize);
 #else
-	mptr->lpTexture = new WORD[ts];
+	mptr->lpTexture = (WORD*) _HeapAlloc(Heap, 0, ts * sizeof(WORD));
 #endif
 
 	PrintLog("	Read\n");
@@ -809,10 +817,10 @@ void LoadModelEx(TModel* &mptr, char* FName)
      mptr->gVertex[v].z*=-2.f;
     }
 
-	CorrectModel(mptr);
+	CorrectModel(mptr);
         
     DATASHIFT(mptr->lpTexture, mptr->TextureSize);        
-	GenerateModelMipMaps(mptr);
+	GenerateModelMipMaps(mptr);
 	GenerateAlphaFlags(mptr);
 	PrintLog("done\n");
 }
@@ -955,7 +963,7 @@ void LoadPictureTGA(TPicture &pic, LPSTR pname)
 	pic.W = w;
     pic.H = h;
 	//pic.lpImage = (WORD*) _HeapAlloc(Heap, 0, pic.W * pic.H * 2);
-	pic.lpImage  = new WORD[pic.W * pic.H * 2];
+	pic.lpImage  = (WORD*) _HeapAlloc(Heap, 0, pic.W * pic.H * 2 * sizeof(WORD));
 
     for (int y=0; y<pic.H; y++) 
       ReadFile( hfile, (void*)(pic.lpImage + (pic.H-y-1)*pic.W), 2*pic.W, &l, NULL );
@@ -1043,7 +1051,9 @@ void GetObjectCaracteristics(TModel* mptr, int& ylo, int& yhi)
 
 void GenerateAlphaFlags(TModel *mptr)
 {
-#ifdef _soft
+#if defined(_soft) || defined(_gl)
+	// See ApplyAlphaFlags: under _gl the flag bit corrupts the
+	// DATASHIFTed red channel when converting back to 555.
 #else
 	  
   int w;
@@ -1054,30 +1064,30 @@ void GenerateAlphaFlags(TModel *mptr)
 	  if ((mptr->gFace[w].Flags & sfOpacity)>0) Opacity = TRUE;
 
   if (Opacity) {
-   for (w=0; w<256*256; w++)
+   for (w=0; w<mptr->TextureSize/2; w++) // bounded by actual texture size (not always 256x256)
 	   if ( *(tptr+w)>0 ) *(tptr+w)=(*(tptr+w)) + 0x8000; }
   else 
-   for (w=0; w<256*256; w++)
+   for (w=0; w<mptr->TextureSize/2; w++) // bounded by actual texture size (not always 256x256)
 	 *(tptr+w)=(*(tptr+w)) + 0x8000;
 
   tptr = mptr->lpTexture2;    
   if (tptr==NULL) return;
 
   if (Opacity) {
-   for (w=0; w<128*128; w++)
+   for (w=0; w<((mptr->TextureHeight/2)+1)*128; w++)
 	   if ( (*(tptr+w))>0 ) *(tptr+w)=(*(tptr+w)) + 0x8000; }
   else 
-   for (w=0; w<128*128; w++)
+   for (w=0; w<((mptr->TextureHeight/2)+1)*128; w++)
 	 *(tptr+w)=(*(tptr+w)) + 0x8000;
 
   tptr = mptr->lpTexture3;    
   if (tptr==NULL) return;
 
   if (Opacity) {
-   for (w=0; w<64*64; w++)
+   for (w=0; w<((mptr->TextureHeight/4)+1)*64; w++)
 	   if ( (*(tptr+w))>0 ) *(tptr+w)=(*(tptr+w)) + 0x8000; }
   else 
-   for (w=0; w<64*64; w++)
+   for (w=0; w<((mptr->TextureHeight/4)+1)*64; w++)
 	 *(tptr+w)=(*(tptr+w)) + 0x8000;
 
 #endif  
@@ -1093,7 +1103,7 @@ void GenerateModelMipMaps(TModel *mptr)
   mptr->lpTexture2 = 
        (WORD*) _HeapAlloc(Heap, HEAP_ZERO_MEMORY , (1+th)*128*2); 
 #else
-  mptr->lpTexture2 = new WORD[(1+th)*128*2];
+  mptr->lpTexture2 = (WORD*) _HeapAlloc(Heap, 0, (1+th)*128*2 * sizeof(WORD));
 #endif
   CreateMipMapMT(mptr->lpTexture2, mptr->lpTexture, th);        
 
@@ -1102,7 +1112,7 @@ void GenerateModelMipMaps(TModel *mptr)
   mptr->lpTexture3 = 
        (WORD*) _HeapAlloc(Heap, HEAP_ZERO_MEMORY , (1+th)*64*2);
 #else
-  mptr->lpTexture3 = new WORD[(1+th)*64*2];
+  mptr->lpTexture3 = (WORD*) _HeapAlloc(Heap, 0, (1+th)*64*2 * sizeof(WORD));
 #endif
   CreateMipMapMT2(mptr->lpTexture3, mptr->lpTexture2, th);        
 }
@@ -1609,8 +1619,12 @@ void ReInitGame()
 
 	for (int w=0; w<TotalW; w++)
 		if ( WeaponPres & (1<<w) ) {
-		   ShotsLeft[w] = WeapInfo[w].Shots;	
-		   if (DoubleAmmo) AmmoMag[w] = 2;
+		   ShotsLeft[w] = WeapInfo[w].Shots;
+		   // Deterministic per hunt: without this, AmmoMag kept the
+		   // previous hunt's value when DoubleAmmo was off (spare
+		   // magazines "refilled" between hunts / after toggling
+		   // the option in the pre-game menu).
+		   AmmoMag[w] = DoubleAmmo ? 2 : 0;
 		   if (TargetWeapon==-1) TargetWeapon=w;
 		}
 
@@ -1704,7 +1718,7 @@ void LoadCharacterInfo(TCharacterInfo &chinfo, char* FName)
 #ifndef _dx9
     chinfo.mptr = (TModel*) _HeapAlloc(Heap, 0, sizeof(TModel));
 #else
-	chinfo.mptr = new TModel;
+	chinfo.mptr = (TModel*) _HeapAlloc(Heap, 0, sizeof(TModel));
 #endif
 
     ReadFile( hfile, &chinfo.mptr->VCount,      4,         &l, NULL );
@@ -1721,7 +1735,7 @@ void LoadCharacterInfo(TCharacterInfo &chinfo, char* FName)
 #ifndef _dx9
     chinfo.mptr->lpTexture = (WORD*) _HeapAlloc(Heap, 0, chinfo.mptr->TextureSize);  
 #else
-	chinfo.mptr->lpTexture = new WORD[ts];
+	chinfo.mptr->lpTexture = (WORD*) _HeapAlloc(Heap, 0, ts * sizeof(WORD));
 #endif
 
     ReadFile(hfile, chinfo.mptr->lpTexture, ts, &l, NULL);
@@ -1745,7 +1759,7 @@ void LoadCharacterInfo(TCharacterInfo &chinfo, char* FName)
       chinfo.Animation[a].aniData = (short int*) 
           _HeapAlloc(Heap, 0, (chinfo.mptr->VCount*chinfo.Animation[a].FramesCount*6) );
 #else
-	chinfo.Animation[a].aniData = new short int[(chinfo.mptr->VCount*chinfo.Animation[a].FramesCount*6)];
+	chinfo.Animation[a].aniData = (short int*) _HeapAlloc(Heap, 0, (chinfo.mptr->VCount*chinfo.Animation[a].FramesCount*6) * sizeof(short int));
 #endif
 
       ReadFile(hfile, chinfo.Animation[a].aniData, (chinfo.mptr->VCount*chinfo.Animation[a].FramesCount*6), &l, NULL);
@@ -1759,7 +1773,7 @@ void LoadCharacterInfo(TCharacterInfo &chinfo, char* FName)
 #ifndef _dx9
        chinfo.SoundFX[s].lpData = (short int*) _HeapAlloc(Heap, 0, chinfo.SoundFX[s].length);
 #else
-	chinfo.SoundFX[s].lpData = new short int[chinfo.SoundFX[s].length];
+	chinfo.SoundFX[s].lpData = (short int*) _HeapAlloc(Heap, 0, chinfo.SoundFX[s].length * sizeof(short int));
 #endif
       ReadFile(hfile, chinfo.SoundFX[s].lpData, chinfo.SoundFX[s].length, &l, NULL);
     }

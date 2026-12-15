@@ -788,6 +788,15 @@ _EXTORNOT BOOL ScentMode, CamoMode,
 			   TrophyMode, DoubleAmmo, Supply, SupplyUsed,Noah,TransSoftWater, LooseMouse;
 
 _EXTORNOT TTrophyRoom TrophyRoom;
+// Set when the executable was launched with prj= by the launcher menu
+// (menu/CarnivoresMenu.exe): the in-renderer pre-game menu is skipped.
+_EXTORNOT BOOL g_LaunchedWithProject;
+// Set by -window / windowed / win=1 command-line args: run in a normal
+// window instead of exclusive fullscreen (GL and software renderers).
+_EXTORNOT BOOL g_Windowed;
+// Bring the game window to the foreground (with the AttachThreadInput
+// trick when the foreground lock blocks SetForegroundWindow).
+void ActivateGameWindow();
 //_EXTORNOT TPlayerR PlayerR[16];
 _EXTORNOT TPicture LandPic,DinoPic,DinoPicM, MapPic, WepPic, ConsolePic;
 _EXTORNOT HFONT fnt_BIG, fnt_Small, fnt_Midd;

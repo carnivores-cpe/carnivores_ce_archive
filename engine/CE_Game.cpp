@@ -2,6 +2,14 @@
 
 void SetupRes()
 {
+#if defined(_dx9) || defined(_gl)
+	// DX9/OpenGL builds always run 1024x768; keep WinW/
+	// WinH in sync so HUD/menu layout math (VideoCX, compass position,
+	// menu text centering) matches the actual backbuffer instead of
+	// the software renderer's 640x480 default.
+	WinW = 1024; WinH = 768;
+	return;
+#endif
 	if (!HARD3D)
 		if (OptRes>5) OptRes=5;
     if (OptRes==0) { WinW = 320; WinH=240; }
@@ -389,20 +397,29 @@ void ProcessCommandLine()
      if (strstr(s,"x=")) { PlayerX = (float)atof(&s[2])*256.f; LockLanding = TRUE; }
      if (strstr(s,"y=")) { PlayerZ = (float)atof(&s[2])*256.f; LockLanding = TRUE; }          
 	 if (strstr(s,"reg=")) TrophyRoom.RegNumber = atoi(&s[4]); 
-     if (strstr(s,"prj=")) strcpy(ProjectName, (s+4)); 
+     if (strstr(s,"prj=")) { strcpy(ProjectName, (s+4)); g_LaunchedWithProject = TRUE; } 
 	 if (strstr(s,"din=")) TargetDino = (atoi(&s[4])*1024);
 	 if (strstr(s,"wep=")) WeaponPres = atoi(&s[4]);	 
 	 if (strstr(s,"dtm=")) OptDayNight  = atoi(&s[4]);
 
+	 if (strstr(s,"-window") || strstr(s,"windowed") || strstr(s,"win=1")) { g_Windowed = TRUE; PrintLog("Windowed mode requested (-window)\n"); }
 	 if (strstr(s,"-debug"))  DEBUG = TRUE;
 	 if (strstr(s,"-double")) DoubleAmmo = TRUE;
 	 if (strstr(s,"-radar"))  RadarMode = TRUE;
 	 if (strstr(s,"-tranq"))  Tranq = TRUE;
 	 if (strstr(s,"-observ")) ObservMode = TRUE;
      if (strstr(s,"-supply")) Supply = TRUE;
-	 if (strstr(s,"-cover")) ScentMode = TRUE;
+	 if (strstr(s,"-cover") || strstr(s,"-scent")) ScentMode = TRUE; // launcher sends -scent, original used -cover
 	 if (strstr(s,"-camo")) CamoMode = TRUE;
-  } 
+  }
+  // The retail launcher used to pass prj= on the command line; without it
+  // ProjectName stays empty and LoadResources() tries to open ".rsc".
+  // Default to the first area so the executable also works when launched
+  // directly (double-click). An explicit prj= still takes precedence.
+  if (!ProjectName[0]) {
+	 strcpy(ProjectName, "HUNTDAT\\AREAS\\AREA1");
+	 PrintLog("No prj= argument; defaulting to HUNTDAT\\AREAS\\AREA1\n");
+  }
 }
 
 
@@ -477,7 +494,13 @@ void InitShip(int cindex)
 {
 	TCharacter *cptr = &Characters[cindex];
 
-	Ship.DeltaY = 2048.f + DinoInfo[cptr->CType][cptr->SUBAI].ShDelta * cptr->scale;
+	// Hover altitude must match the ship claw's full extension
+	// (~3860 units below the ship origin, measured in both
+	// renderers): with the old 2048 base the claw tip ended ~1700
+	// units below ground. The carcass lift target in ProcessShip is
+	// ship-relative ((DeltaY-3950) == ShDelta*scale), so it must use
+	// this base too, or the carcass hangs far below the claw.
+	Ship.DeltaY = 3950.f + DinoInfo[cptr->CType][cptr->SUBAI].ShDelta * cptr->scale;
 
 	Ship.pos.x = PlayerX - 90*256; 
 	if (Ship.pos.x < 256) Ship.pos.x = PlayerX + 90*256; 
@@ -1390,7 +1413,21 @@ void AnimateShip()
 //========= get body on board ==========//
   if (Ship.State) {
 	  if (Ship.cindex!=-1) {
-	    DeltaFunc(Characters[Ship.cindex].pos.y, Ship.pos.y-650 - (Ship.DeltaY-2048), _TimeDt / 3.f);
+	    // Lift target is ship-relative: (DeltaY-3950) == ShDelta*scale,
+	    // so the carcass ends hanging 650+ShDelta*scale below the ship
+	    // (claw tip retracted). During claw retraction (state 2) the
+	    // lift speed is proportional to the remaining claw time, so
+	    // the carcass rises in sync with the claw and arrives exactly
+	    // as it finishes - a fixed speed (old _TimeDt/3, tuned for the
+	    // old 1398-unit lift) lagged behind the claw once the ship
+	    // hovered higher, then kept rising alone past the claw tip.
+	    float _liftTarget = Ship.pos.y-650 - (Ship.DeltaY-3950);
+	    float _liftStep = _TimeDt / 3.f;
+	    if (Ship.State == 2 && Ship.FTime > 0) {
+	      float _dist = _liftTarget - Characters[Ship.cindex].pos.y;
+	      _liftStep = _TimeDt * fabsf(_dist) / Ship.FTime;
+	    }
+	    DeltaFunc(Characters[Ship.cindex].pos.y, _liftTarget, _liftStep);
 	    DeltaFunc(Characters[Ship.cindex].beta,  0, TimeDt / 4048.f);
 	    DeltaFunc(Characters[Ship.cindex].gamma, 0, TimeDt / 4048.f);
 	  }
@@ -1400,7 +1437,7 @@ void AnimateShip()
 	  if (Ship.FTime<0) Ship.FTime=0;
 
 	  if (Ship.FTime==0)
-		  if (fabs(Characters[Ship.cindex].pos.y - (Ship.pos.y-650 - (Ship.DeltaY-2048))) < 1.f) {
+		  if (fabs(Characters[Ship.cindex].pos.y - (Ship.pos.y-650 - (Ship.DeltaY-3950))) < 1.f) {
 		      Ship.State = 1;		  	  
 			  AddVoicev(ShipModel.SoundFX[5].length,
 		               ShipModel.SoundFX[5].lpData, 256);
@@ -1614,8 +1651,8 @@ void AnimateAmmoBag()
       AmmoBag.State=0;
       for (int w=0; w<TotalW; w++)
 		if ( WeaponPres & (1<<w) ) {
-		   ShotsLeft[w] = WeapInfo[w].Shots;	
-		   if (DoubleAmmo) AmmoMag[w] = 1;		   
+		   ShotsLeft[w] = WeapInfo[w].Shots;
+		   if (DoubleAmmo && AmmoMag[w] < 1) AmmoMag[w] = 1;	   
 		}
     }
 
@@ -1917,6 +1954,41 @@ void RemoveCurrentTrophy()
 }
 
 
+// Default controls used when there is no trophy save yet, or when a save
+// written by an older build has an all-zero KeyMap (never a valid setup).
+// WASD move/strafe, Q/E + arrows turn/look, Space jump, left mouse fire,
+// right mouse aim, Shift sprint, Ctrl crouch.
+static void SetDefaultKeyMap()
+{
+	KeyMap.fkForward  = 'W';
+	KeyMap.fkBackward = 'S';
+	KeyMap.fkSLeft    = 'A';
+	KeyMap.fkSRight   = 'D';
+	KeyMap.fkLeft     = 'Q';
+	KeyMap.fkRight    = 'E';
+	KeyMap.fkUp       = VK_UP;
+	KeyMap.fkDown     = VK_DOWN;
+	KeyMap.fkJump     = VK_SPACE;
+	KeyMap.fkFire     = VK_LBUTTON;
+#ifndef _iceage
+	KeyMap.fkAim      = VK_RBUTTON;
+#endif
+	// Right mouse draws/stows the weapon on click (retail) and aims
+	// while held once drawn; the toggle is edge-triggered.
+	KeyMap.fkShow     = VK_RBUTTON;
+	KeyMap.fkStrafe   = VK_MENU;
+#ifndef _iceage
+	KeyMap.fkSprint   = VK_SHIFT;
+#endif
+	KeyMap.fkRun      = 0;
+	KeyMap.fkCrouch   = VK_CONTROL;
+	KeyMap.fkCall     = 'C';
+	KeyMap.fkCCall    = 'V';
+	KeyMap.fkBinoc    = 'B';
+	KeyMap.fkSupply   = 'Y';
+}
+
+
 void LoadTrophy()
 {
     int pr = TrophyRoom.RegNumber;
@@ -1929,6 +2001,18 @@ void LoadTrophy()
 	HANDLE hfile = CreateFile(fname, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
 	if (hfile==INVALID_HANDLE_VALUE) {
 		PrintLog("===> Error loading trophy!\n");
+		// First run (no save yet): the retail launcher used to supply all
+		// of these options through the trophy save. Without them the
+		// globals stay 0: WinW/WinH 0 crashes SetDisplayMode(0,0),
+		// OptBrightness 0 halves every texture/light (dark scene),
+		// OptDayNight 0 selects the dawn lighting, and an all-zero
+		// KeyMap leaves keyboard/mouse buttons unmapped.
+		OptRes = 3; // 640x480
+		SetupRes();
+		OptDayNight = 1;    // day (sun high)
+		OptBrightness = 128; // factor (128+128)/256 = 1.0
+		OptMsSens = 0;
+		SetDefaultKeyMap();
 		return;
 	}
 	BOOL tmp;
@@ -1961,9 +2045,39 @@ void LoadTrophy()
 	ReadFile(hfile, &OptRender, 4, &l, NULL);
 	
 
+	// Saves written by early modern builds (before defaults existed) can
+	// contain an all-zero KeyMap, which leaves every control unmapped
+	// (VK 0). That is never a usable setup, so fall back to defaults.
+	if (!KeyMap.fkForward && !KeyMap.fkBackward && !KeyMap.fkLeft && !KeyMap.fkRight && !KeyMap.fkFire)
+	{
+		// Such a save also carries the other zeroed first-run options, so
+		// restore the brightness/day defaults along with the controls.
+		PrintLog("Saved KeyMap is empty; applying default controls/options.\n");
+		SetDefaultKeyMap();
+		OptBrightness = 128;
+		OptDayNight = 1;
+	}
+	// Menu-created saves may leave individual bindings at 0 (unbound);
+	// fkStrafe=0 in particular must not become a phantom strafe modifier.
+	if (!KeyMap.fkStrafe) KeyMap.fkStrafe = VK_MENU;
+	// Saves written by the launcher menu's old defaults (fkSprint=0,
+	// fkAim=0, fkShow=VK_RBUTTON) break this engine's sprint/aim/show
+	// semantics: KeyboardState[0] reads as held (phantom sprint/aim
+	// while walking) and right-mouse toggled the weapon instead of
+	// aiming. Migrate that exact pattern to the engine defaults;
+	// plain zeros elsewhere fall back to the same defaults.
+	if (!KeyMap.fkSprint) KeyMap.fkSprint = VK_SHIFT;
+	if (!KeyMap.fkAim) KeyMap.fkAim = VK_RBUTTON;
+	if (!KeyMap.fkShow) KeyMap.fkShow = VK_RBUTTON;
+	// Weapon show is right-mouse click (retail): undo the previous
+	// migration that moved it to 'H' (saves rewritten since then
+	// carry fkShow='H' with fkAim=VK_RBUTTON).
+	if (KeyMap.fkShow == 'H' && KeyMap.fkAim == VK_RBUTTON)
+		KeyMap.fkShow = VK_RBUTTON;
+
 	SetupRes();
 
-	CloseHandle(hfile);	 
+	CloseHandle(hfile);
 	TrophyRoom.RegNumber = rn;
 	PrintLog("Trophy Loaded.\n");
 //	TrophyRoom.Score = 299;

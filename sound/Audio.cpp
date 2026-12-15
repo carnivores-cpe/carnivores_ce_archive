@@ -33,10 +33,14 @@ DWORD WINAPI ProcessAudioThread (LPVOID ptr)
         static LONG diagFirstProcessAudio = 0;
         if (InterlockedCompareExchange(&diagFirstProcessAudio, 1, 0) == 0)
             PrintLog("[DIAG][AUDIO] ProcessAudio: first call\n");
+        // NOTE: no per-iteration PrintLog here. Logging every cycle from
+        // this thread races the main thread's WriteFile calls on the shared
+        // log handle and floods render.log (~14 lines/sec).
         ProcessAudio();
-        PrintLog("[DIAG][AUDIO] ProcessAudio: returned\n");
     }
-    Sleep(70);
+    // Blocks are 8192 bytes at 22050 Hz stereo/16-bit (~93 ms); poll faster
+    // than that so a block boundary is never skipped between iterations.
+    Sleep(20);
    }
    return 0;
 }
@@ -213,9 +217,24 @@ SKIPSECONDARY:
    
    DSBCAPS dsbc;
    dsbc.dwSize = sizeof( DSBCAPS );
+   dsbc.dwBufferBytes = 0;
    lpdsWork->GetCaps( &dsbc );
-   iBufferLength = dsbc.dwBufferBytes;
+   iBufferLength = (int)dsbc.dwBufferBytes;
    iBufferLength /= 8192;
+   // ProcessAudio() computes (CurBlock+1) % iBufferLength; a 0 here (some
+   // DirectSound implementations report 0 bytes for a primary buffer)
+   // would be an integer division by zero in the audio thread.
+   wsprintf(logtt, "[DIAG][AUDIO] work buffer bytes=%lu blocks=%d primaryMode=%d\n",
+            (unsigned long)dsbc.dwBufferBytes, iBufferLength, (int)PrimaryMode);
+   PrintLog(logtt);
+   if (iBufferLength <= 0)
+   {
+      PrintLog("[DIAG][AUDIO] WARNING: work buffer too small for 8192-byte blocks; audio mixing disabled\n");
+      iBufferLength = 0;
+      iSoundActive = 0;
+      PrintLog("Direct Sound activated.\n");
+      return 1;
+   }
          
    hres = lpdsWork->Play( 0, 0, DSBPLAY_LOOPING );
    if( hres != DS_OK ) {
@@ -305,7 +324,7 @@ void WINAPI AudioStop()
 }
 
 
-void AudioSetCameraPos(float cx, float cy, float cz, float ca, float cb)
+void WINAPI AudioSetCameraPos(float cx, float cy, float cz, float ca, float cb)
 {
   xCamera = (int) cx;
   yCamera = (int) cy;
@@ -316,7 +335,7 @@ void AudioSetCameraPos(float cx, float cy, float cz, float ca, float cb)
 }
 
 
-void SetAmbient(int length, short int* lpdata, int av)
+void WINAPI SetAmbient(int length, short int* lpdata, int av)
 {
    if (!iSoundActive) return;
    
@@ -332,7 +351,7 @@ void SetAmbient(int length, short int* lpdata, int av)
 }
 
 
-void SetAmbient3d(int length, short int* lpdata, float cx, float cy, float cz)
+void WINAPI SetAmbient3d(int length, short int* lpdata, float cx, float cy, float cz)
 {
    if (!iSoundActive) return;
    
@@ -347,7 +366,7 @@ void SetAmbient3d(int length, short int* lpdata, float cx, float cy, float cz)
 
 
 
-void AddVoice3dv(int length, short int* lpdata, float cx, float cy, float cz, int vol)
+void WINAPI AddVoice3dv(int length, short int* lpdata, float cx, float cy, float cz, int vol)
 {
    if (!iSoundActive) return;
    if (lpdata == 0) return;
@@ -485,6 +504,19 @@ int ProcessAudio()
    PrevBlock = CurBlock; 
    int NextBlock = (CurBlock + 1) % iBufferLength;
    hres = lpdsWork->Lock(NextBlock*4096*2, 4096*2, &lpStart1, &len1, &lpStart2, &len2, 0 );
+   if (hres != DS_OK)
+   {
+      // Log only the first failure: a persistent Lock failure means the
+      // game runs silent (e.g. primary-buffer Lock rejected on modern
+      // Windows), which the old per-cycle log line could not reveal.
+      static LONG diagLockLogged = 0;
+      if (InterlockedCompareExchange(&diagLockLogged, 1, 0) == 0)
+      {
+         wsprintf(logtt, "[DIAG][AUDIO] Lock FAILED hres=%08lX nextBlock=%d of %d\n",
+                  (unsigned long)hres, NextBlock, iBufferLength);
+         PrintLog(logtt);
+      }
+   }
    if( hres != DS_OK ) {	     	     
          return 0;      
 		 }
@@ -492,8 +524,14 @@ int ProcessAudio()
    CopyMemory( lpStart1, lpSoundBuffer, 4096*2);
          
    hres = lpdsWork->Unlock( lpStart1, len1, lpStart2, len2 );
-   if( hres != DS_OK ) 
-         return 0;         
+   if( hres != DS_OK )
+         return 0;
+
+   {
+      static LONG diagLockOkLogged = 0;
+      if (InterlockedCompareExchange(&diagLockOkLogged, 1, 0) == 0)
+         PrintLog("[DIAG][AUDIO] first audio block mixed and written OK\n");
+   }
    
    return 1;
 }

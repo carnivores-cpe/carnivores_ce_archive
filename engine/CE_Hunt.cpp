@@ -5,6 +5,24 @@
 float rav=0;
 float rbv=0;
 
+// Relative mouse movement via Raw Input (WM_INPUT). The original code
+// polls GetCursorPos() against (VideoCX,VideoCY) and re-centers the
+// cursor every frame; with Windows display scaling != 100% the
+// set/get positions disagree and the delta never returns to zero,
+// which looks like the view constantly turning/strafing right.
+// Raw relative deltas do not depend on absolute coordinates at all.
+static float RawMouseDX = 0;
+static float RawMouseDY = 0;
+static BOOL  RawMouseEnabled = FALSE;
+// Fallback accumulators fed by WM_MOUSEMOVE, used automatically when
+// Raw Input produces no events (seen on some systems/drivers).
+static float MouseMoveDX = 0;
+static float MouseMoveDY = 0;
+static POINT g_lastMousePt = { 0, 0 };
+static BOOL  g_haveLastMousePt = FALSE;
+static LONG  g_rawInputEvents = 0;
+static LONG  g_mouseMoveEvents = 0;
+
 #ifdef _soft
 BOOL PHONG = FALSE;
 BOOL GOUR  = FALSE;
@@ -31,8 +49,62 @@ int  cheati = 0;
 
 
 void ResetMousePos()
-{	
-   SetCursorPos(VideoCX, VideoCY);    
+{
+   // VideoCX/VideoCY are client coordinates; SetCursorPos wants
+   // screen coordinates. Passing them raw warped the cursor to
+   // (512,384) on screen - in windowed mode that is client (64,228),
+   // leaving almost no travel room to the left (camera "stuck"
+   // when turning left) while fullscreen (origin 0,0) worked.
+   POINT pt = { VideoCX, VideoCY };
+   ClientToScreen(hwndMain, &pt);
+   SetCursorPos(pt.x, pt.y);
+}
+
+// Confine the cursor to the game window during gameplay (released in
+// the pre-game menu and on focus loss). With Raw Input the cursor
+// position does not matter, but without confinement clicks can land
+// on other windows/monitors and steal focus mid-game.
+static void ClipCursorToGameWindow()
+{
+	RECT rc;
+	GetClientRect(hwndMain, &rc);
+	POINT pt = { rc.left, rc.top };
+	ClientToScreen(hwndMain, &pt);
+	rc.right += pt.x - rc.left;
+	rc.bottom += pt.y - rc.top;
+	rc.left = pt.x;
+	rc.top = pt.y;
+	InflateRect(&rc, -1, -1);
+	ClipCursor(&rc);
+}
+
+// Bring the game window to the front and give it focus. A plain
+// SetForegroundWindow silently fails when another app holds the
+// foreground lock (e.g. when launched from the menu launcher, which
+// minimizes itself first) - the game then ran invisible behind other
+// windows while the display mode had already switched. Attaching to
+// the foreground thread's input queue bypasses that lock. In
+// fullscreen (_gl) the window is also made topmost so no other
+// window can cover it.
+void ActivateGameWindow()
+{
+	if (!hwndMain) return;
+	HWND fg = GetForegroundWindow();
+	DWORD fgPid = 0;
+	DWORD fgThread = fg ? GetWindowThreadProcessId(fg, &fgPid) : 0;
+	DWORD curThread = GetCurrentThreadId();
+	BOOL attached = FALSE;
+	if (fgThread && fgThread != curThread)
+		attached = AttachThreadInput(curThread, fgThread, TRUE);
+	SetForegroundWindow(hwndMain);
+	BringWindowToTop(hwndMain);
+#ifdef _gl
+	if (!g_Windowed)
+		SetWindowPos(hwndMain, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
+#endif
+	SetFocus(hwndMain);
+	if (attached)
+		AttachThreadInput(curThread, fgThread, FALSE);
 }
 
 
@@ -190,7 +262,7 @@ void PreCashGroundModel()
 	          if (VMap2[128+y][128+x].scry < 0)        DF+=4;
 	          if (VMap2[128+y][128+x].scry > WinEY)    DF+=8;
 #endif
-#ifdef _dx9
+#if defined(_dx9) || defined(_gl)
 			  VMap2[128+y][128+x].scrx = VideoCXf - (rv.x / rv.z * CameraW);
 	          VMap2[128+y][128+x].scry = VideoCYf + (rv.y / rv.z * CameraH);			  
 			  			  
@@ -388,7 +460,7 @@ void DrawOpticCross( int v)
    if (  (fabs(float(VideoCX - sx)) > WinW / 2) ||
 	     (fabs(float(VideoCY - sy)) > WinH / 4) ) return;
 
-   Render_Cross(sx, sy,(WinW/12)/16,false);
+   // no optic cross overlay (retail has none)
 }
 
 
@@ -664,10 +736,10 @@ SKIPWIND:
 			  case 0: //In rest
 				  weapYOff = WeapInfo[CurrentWeapon].yoffset;
 				  weapXOff = WeapInfo[CurrentWeapon].xoffset;
-				  Render_Cross(VideoCX, VideoCY,WinW / 12 / 6,true);
+				  // no crosshair overlay (retail has none; CE-mod green ticks removed)
 				  break;
 			  case 1: //Going rest
-				  Render_Cross(VideoCX, VideoCY,WinW / 12 / 6,true);
+				  // no crosshair overlay (retail has none; CE-mod green ticks removed)
 			  case 2: //Going aim
 			  case 99://Going Sprint Mode
 				  //==Determine Goal locations...
@@ -689,7 +761,7 @@ SKIPWIND:
 						GoalX = WeapInfo[CurrentWeapon].xoffset;
 						GoalY = -80;
 						GoalState = 100; //100 means 'in sprint'
-						Render_Cross(VideoCX, VideoCY,WinW / 12 / 6,true);
+						// no crosshair overlay (retail has none; CE-mod green ticks removed)
 					}
 				  //==Translate On X Axis...
 				  if (wptr->xplace != GoalX) {
@@ -735,7 +807,7 @@ SKIPWIND:
 			  case 100: //In Sprint
 				  weapXOff = WeapInfo[CurrentWeapon].xoffset;
 				  weapYOff = -80;
-				  Render_Cross(VideoCX, VideoCY,WinW / 12 / 6,true);
+				  // no crosshair overlay (retail has none; CE-mod green ticks removed)
 		  }
 
 		  // Melee test offsets...
@@ -1013,18 +1085,67 @@ LONG APIENTRY MainWndProc( HWND hWnd, UINT message, UINT wParam, LONG lParam)
 		else
 			SetPriorityClass( GetCurrentProcess(), IDLE_PRIORITY_CLASS);	   
 
-		if (!blActive) {		  
-			ShutDown3DHardware();		  
+		// Discard mouse/key state accumulated while (in)active so the
+		// view does not jump or keep turning on reactivation, and clear
+		// any stuck keys.
+		RawMouseDX = 0; MouseMoveDX = 0; g_haveLastMousePt = FALSE;
+		RawMouseDY = 0; MouseMoveDY = 0;
+		FillMemory(KeyboardState, sizeof(KeyboardState), 0);
+
+		if (!blActive) {
+			ClipCursor(NULL);
+			// The GL context (like the old DX9 device) must not be
+			// destroyed on focus loss: Activate3DHardware restores it.
+			// Destroying here left a null device/context and the next
+			// frame crashed after alt-tab/clicking away.
+#ifndef _gl
+			ShutDown3DHardware();
+#else
+			// GL fullscreen: drop topmost and restore the desktop mode
+			// while another app is in front (like DD exclusive does);
+			// Activate3DHardware re-applies both on return.
+			SetWindowPos(hwndMain, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+			if (!g_Windowed) ChangeDisplaySettings(NULL, 0);
+#endif
 			NeedRVM = TRUE;
 		}
 
-		if (blActive) {           
-			Audio_Restore();		   		   
+		if (blActive) {
+			Audio_Restore();
 			NeedRVM = TRUE;
 		}
 
 	}
 	TypingJustExit = false;
+	if (message == WM_INPUT) {
+		static BYTE rawBuffer[128];
+		UINT rawSize = sizeof(rawBuffer);
+		if (GetRawInputData((HRAWINPUT)lParam, RID_INPUT, rawBuffer, &rawSize, sizeof(RAWINPUTHEADER)) == rawSize && rawSize >= sizeof(RAWINPUT)) {
+			RAWINPUT* raw = (RAWINPUT*)rawBuffer;
+			if (raw->header.dwType == RIM_TYPEMOUSE && !(raw->data.mouse.usFlags & MOUSE_MOVE_ABSOLUTE)) {
+				RawMouseDX += (float)raw->data.mouse.lLastX;
+				RawMouseDY += (float)raw->data.mouse.lLastY;
+				InterlockedIncrement(&g_rawInputEvents);
+			}
+		}
+		return 0;
+	}
+	if (message == WM_MOUSEMOVE) {
+		// Always accumulate WM_MOUSEMOVE deltas; ProcessPlayerMovement
+		// prefers Raw Input when it actually delivers events and uses
+		// these automatically otherwise (some drivers/sessions deliver
+		// no WM_INPUT despite successful registration).
+		POINT pt;
+		pt.x = (short)LOWORD(lParam);
+		pt.y = (short)HIWORD(lParam);
+		if (g_haveLastMousePt) {
+			MouseMoveDX += (float)(pt.x - g_lastMousePt.x);
+			MouseMoveDY += (float)(pt.y - g_lastMousePt.y);
+			InterlockedIncrement(&g_mouseMoveEvents);
+		}
+		g_lastMousePt = pt;
+		g_haveLastMousePt = TRUE;
+	}
 	if (message == WM_KEYDOWN) {
 		if (TypingMode) {
 			//if (Weapon.state)
@@ -1284,7 +1405,7 @@ BOOL CreateMainWindow()
 	wc.lpszClassName = "HuntRenderWindow";
     if (!RegisterClass(&wc)) return FALSE;
     
-#ifndef _dx9
+#if !defined(_dx9) && !defined(_gl)
     hwndMain = CreateWindow(
         "HuntRenderWindow","Carnivores 2 Renderer",
   		WS_VISIBLE |  WS_POPUP,
@@ -1298,6 +1419,20 @@ BOOL CreateMainWindow()
 
 	if (hwndMain)
 	  PrintLog("Ok.\n");
+
+	// Register for relative mouse movement (works while inactive too).
+	{
+		RAWINPUTDEVICE rid;
+		rid.usUsagePage = 0x01; // HID_USAGE_PAGE_GENERIC
+		rid.usUsage = 0x02;     // HID_USAGE_GENERIC_MOUSE
+		rid.dwFlags = RIDEV_INPUTSINK;
+		rid.hwndTarget = hwndMain;
+		RawMouseEnabled = RegisterRawInputDevices(&rid, 1, sizeof(RAWINPUTDEVICE));
+		if (RawMouseEnabled)
+			PrintLog("Raw Input mouse: Ok\n");
+		else
+			PrintLog("Raw Input mouse: unavailable, falling back to cursor polling\n");
+	}
 
     return TRUE;
 }
@@ -1421,6 +1556,8 @@ void ProcessSlide()
 
 
 
+static BOOL KeyHeld(int vk); // defined above ProcessControls
+
 void ProcessPlayerMovement()
 {
 	if (IN_VEHICLE) {
@@ -1428,11 +1565,62 @@ void ProcessPlayerMovement()
 		return;
 	}
    POINT ms;
-   
-    GetCursorPos(&ms);
-	if (REVERSEMS) ms.y = -ms.y+VideoCY*2;
-    rav += (float)(ms.x-VideoCX) * (OptMsSens+64) / 600.f / 192.f;
-    rbv += (float)(ms.y-VideoCY) * (OptMsSens+64) / 600.f / 192.f;
+   float mouseDX = 0, mouseDY = 0;
+   BOOL mouseUsedPoll = FALSE;
+   BOOL mouseUsedMoveFallback = FALSE;
+   BOOL mouseUsedRaw = FALSE;
+
+    {   // Periodic input source diagnostic (helps confirm which path delivers)
+        static DWORD inputDiagStart = 0;
+        static DWORD inputDiagLast = 0;
+        static int inputDiagPrints = 0;
+        if (!inputDiagStart) inputDiagStart = timeGetTime();
+        DWORD nowDiag = timeGetTime();
+        if (inputDiagPrints < 3 && nowDiag - inputDiagStart > 3000 && nowDiag - inputDiagLast >= 10000) {
+            inputDiagPrints++;
+            inputDiagLast = nowDiag;
+            char buf[256];
+            wsprintf(buf, "[DIAG][INPUT] rawEnabled=%d rawEvents=%ld moveEvents=%ld fkStrafe=%d keyFlags=%X\n",
+                (int)RawMouseEnabled, (long)g_rawInputEvents, (long)g_mouseMoveEvents, KeyMap.fkStrafe, (unsigned)KeyFlags);
+            PrintLog(buf);
+            if (g_rawInputEvents == 0)
+                PrintLog("[DIAG][INPUT] Raw Input delivered no events; WM_MOUSEMOVE fallback active\n");
+        }
+    }
+
+    if (RawMouseDX != 0 || RawMouseDY != 0) {
+        // Relative deltas accumulated by WM_INPUT; immune to display
+        // scaling / absolute cursor position mismatches.
+        mouseUsedRaw = TRUE;
+        mouseDX = RawMouseDX;
+        mouseDY = RawMouseDY;
+        RawMouseDX = 0; MouseMoveDX = 0; g_haveLastMousePt = FALSE;
+        RawMouseDY = 0; MouseMoveDY = 0;
+        if (REVERSEMS) mouseDY = -mouseDY;
+    } else if (MouseMoveDX != 0 || MouseMoveDY != 0) {
+        mouseDX = MouseMoveDX;
+        mouseDY = MouseMoveDY;
+        MouseMoveDX = 0;
+        MouseMoveDY = 0;
+        mouseUsedMoveFallback = TRUE;
+        if (REVERSEMS) mouseDY = -mouseDY;
+    } else if (!RawMouseEnabled) {
+        mouseUsedPoll = TRUE;
+        GetCursorPos(&ms);
+        ScreenToClient(hwndMain, &ms);
+        mouseDX = (float)(ms.x - VideoCX);
+        mouseDY = (float)(ms.y - VideoCY);
+        if (REVERSEMS) mouseDY = -mouseDY;
+        // Clamp wild deltas (e.g. first frame after a mode switch, when
+        // the cursor is still at its desktop position).
+        if (mouseDX >  80.f) mouseDX =  80.f; if (mouseDX < -80.f) mouseDX = -80.f;
+        if (mouseDY >  80.f) mouseDY =  80.f; if (mouseDY < -80.f) mouseDY = -80.f;
+    }
+    // else: RawMouseEnabled but no events this frame -> no movement
+    // (polling absolute cursor here would drift when the cursor is not
+    // centered, e.g. at a desktop position after a mode switch).
+    rav += mouseDX * (OptMsSens+64) / 600.f / 192.f;
+    rbv += mouseDY * (OptMsSens+64) / 600.f / 192.f;
     if (KeyFlags & kfStrafe) 
 		SSpeed+= (float)rav * 10; else 
 		PlayerAlpha += rav;   
@@ -1442,8 +1630,14 @@ void ProcessPlayerMovement()
 
     rav/=(2.f + (float)TimeDt/20.f);
     rbv/=(2.f + (float)TimeDt/20.f);
-	if (!LooseMouse) {
+	if (!LooseMouse && (mouseUsedMoveFallback || mouseUsedPoll || mouseUsedRaw)) {
+		// Recenter every frame movement was consumed (any source):
+		// the WM_MOUSEMOVE fallback needs the cursor away from the
+		// clip edges to keep reporting deltas, and Raw Input does
+		// not care where the cursor sits. The warp itself is not
+		// counted (reseed last point).
 		ResetMousePos();
+		g_haveLastMousePt = FALSE;
 	} //else {
 		//POINT newMouse;
 		//newMouse.x = ms.x;
@@ -1512,22 +1706,24 @@ void ProcessPlayerMovement()
 			CHEAT_MULTFACTOR = 3.0f;
    if (!SprintMode) {
 	   //Normal Movement Processing here...
+	   // Speed caps ~20% below the CE-mod values (0.25/0.90/0.45) to
+	   // match the retail walk/run pace.
 	   if (SWIM) {
-		   if (VSpeed > 0.25f * CHEAT_MULTFACTOR) VSpeed = 0.25f * CHEAT_MULTFACTOR;
-		   if (VSpeed <-0.25f * CHEAT_MULTFACTOR) VSpeed =-0.25f * CHEAT_MULTFACTOR;    
-		   if (SSpeed > 0.25f * CHEAT_MULTFACTOR) SSpeed = 0.25f * CHEAT_MULTFACTOR;
-		   if (SSpeed <-0.25f * CHEAT_MULTFACTOR) SSpeed =-0.25f * CHEAT_MULTFACTOR;
+		   if (VSpeed > 0.20f * CHEAT_MULTFACTOR) VSpeed = 0.20f * CHEAT_MULTFACTOR;
+		   if (VSpeed <-0.20f * CHEAT_MULTFACTOR) VSpeed =-0.20f * CHEAT_MULTFACTOR;
+		   if (SSpeed > 0.20f * CHEAT_MULTFACTOR) SSpeed = 0.20f * CHEAT_MULTFACTOR;
+		   if (SSpeed <-0.20f * CHEAT_MULTFACTOR) SSpeed =-0.20f * CHEAT_MULTFACTOR;
 	   }
 	   if ( RunMode && (HeadY > 190.f) && Weapon.ironsights != 3) {
-		   if (VSpeed > 0.90f * CHEAT_MULTFACTOR) VSpeed = 0.90f * CHEAT_MULTFACTOR;
-		   if (VSpeed <-0.90f * CHEAT_MULTFACTOR) VSpeed =-0.90f * CHEAT_MULTFACTOR;        
-		   if (SSpeed > 0.90f * CHEAT_MULTFACTOR) SSpeed = 0.90f * CHEAT_MULTFACTOR;
-		   if (SSpeed <-0.90f * CHEAT_MULTFACTOR) SSpeed =-0.90f * CHEAT_MULTFACTOR; 
+		   if (VSpeed > 0.72f * CHEAT_MULTFACTOR) VSpeed = 0.72f * CHEAT_MULTFACTOR;
+		   if (VSpeed <-0.72f * CHEAT_MULTFACTOR) VSpeed =-0.72f * CHEAT_MULTFACTOR;
+		   if (SSpeed > 0.72f * CHEAT_MULTFACTOR) SSpeed = 0.72f * CHEAT_MULTFACTOR;
+		   if (SSpeed <-0.72f * CHEAT_MULTFACTOR) SSpeed =-0.72f * CHEAT_MULTFACTOR;
 	   } else {
-		   if (VSpeed > 0.45f * CHEAT_MULTFACTOR) VSpeed = 0.45f * CHEAT_MULTFACTOR;
-		   if (VSpeed <-0.45f * CHEAT_MULTFACTOR) VSpeed =-0.45f * CHEAT_MULTFACTOR;    
-		   if (SSpeed > 0.45f * CHEAT_MULTFACTOR) SSpeed = 0.45f * CHEAT_MULTFACTOR;
-		   if (SSpeed <-0.45f * CHEAT_MULTFACTOR) SSpeed =-0.45f * CHEAT_MULTFACTOR;  
+		   if (VSpeed > 0.36f * CHEAT_MULTFACTOR) VSpeed = 0.36f * CHEAT_MULTFACTOR;
+		   if (VSpeed <-0.36f * CHEAT_MULTFACTOR) VSpeed =-0.36f * CHEAT_MULTFACTOR;
+		   if (SSpeed > 0.36f * CHEAT_MULTFACTOR) SSpeed = 0.36f * CHEAT_MULTFACTOR;
+		   if (SSpeed <-0.36f * CHEAT_MULTFACTOR) SSpeed =-0.36f * CHEAT_MULTFACTOR;
 	   }
    }
 
@@ -1538,10 +1734,10 @@ void ProcessPlayerMovement()
 		   DisableSprint();
 	   } else {
 		   // == Now Apply Sprinting if hunter passed checks
-		   if (VSpeed > 1.25f * CHEAT_MULTFACTOR) VSpeed = 1.25f * CHEAT_MULTFACTOR;
-		   if (VSpeed <-1.25f * CHEAT_MULTFACTOR) VSpeed =-1.25f * CHEAT_MULTFACTOR;        
-		   if (SSpeed > 1.25f * CHEAT_MULTFACTOR) SSpeed = 1.25f * CHEAT_MULTFACTOR;
-		   if (SSpeed <-1.25f * CHEAT_MULTFACTOR) SSpeed =-1.25f * CHEAT_MULTFACTOR;  
+		   if (VSpeed > 1.00f * CHEAT_MULTFACTOR) VSpeed = 1.00f * CHEAT_MULTFACTOR;
+		   if (VSpeed <-1.00f * CHEAT_MULTFACTOR) VSpeed =-1.00f * CHEAT_MULTFACTOR;
+		   if (SSpeed > 1.00f * CHEAT_MULTFACTOR) SSpeed = 1.00f * CHEAT_MULTFACTOR;
+		   if (SSpeed <-1.00f * CHEAT_MULTFACTOR) SSpeed =-1.00f * CHEAT_MULTFACTOR;
 		   // == Drain Energy
 		   MyEnergy-=TimeDt*10;
 	   }
@@ -1549,7 +1745,7 @@ void ProcessPlayerMovement()
 	   
    
 
-   if (KeyboardState [KeyMap.fkFire] & 128) {
+   if (KeyHeld(KeyMap.fkFire)) {
 	   if ((WeapInfo[CurrentWeapon].semiauto && !Weapon.TPA) || !WeapInfo[CurrentWeapon].semiauto)
 				ProcessShoot(); //4.16.09: ProcessShoot now multithreaded within function
    } else {
@@ -1557,7 +1753,14 @@ void ProcessPlayerMovement()
    }
      
    
-   if (KeyboardState [KeyMap.fkShow] & 128) HideWeapon();
+   {   // Edge-triggered weapon toggle: a held show key (e.g. right
+	   // mouse, which also aims while held) must draw/stow once per
+	   // press, not oscillate raise/lower while held.
+	   static BOOL s_prevShowKey = FALSE;
+	   BOOL showNow = KeyHeld(KeyMap.fkShow);
+	   if (showNow && !s_prevShowKey) HideWeapon();
+	   s_prevShowKey = showNow;
+   }
 
    if (BINMODE) {
 	   if (KeyboardState[VK_ADD     ] & 128) BinocularPower+=BinocularPower * TimeDt / 4000.f;
@@ -1724,26 +1927,38 @@ void ProcessDemoMovement()
 
 
 
+// A binding of 0 (unbound in menu-created saves) must never read as
+// held: KeyboardState[0] carries bit 0x80 on this platform, which
+// otherwise phantom-activates sprint/aim/fire/show (weapon sprint-
+// carry and raise/lower oscillation while walking and aiming).
+static BOOL KeyHeld(int vk)
+{
+	return vk && (KeyboardState[vk] & 128);
+}
+
 void ProcessControls()
-{      
+{
    int _KeyFlags = KeyFlags;
    KeyFlags = 0;
    GetKeyboardState(KeyboardState);   
 
    /* == Feature Addition, 4.19.09, ADP: Sprint Mode == */
-   if ( (KeyboardState [KeyMap.fkSprint] & 128) && ( (KeyboardState [KeyMap.fkForward ] & 128) || (KeyboardState [KeyMap.fkBackward] & 128) || (KeyboardState [KeyMap.fkLeft ]& 128) || (KeyboardState [KeyMap.fkRight ]& 128)) ) {
+   if ( KeyHeld(KeyMap.fkSprint) && ( KeyHeld(KeyMap.fkForward) || KeyHeld(KeyMap.fkBackward) || KeyHeld(KeyMap.fkLeft) || KeyHeld(KeyMap.fkRight) ) ) {
 	   EnableSprint(); // Preform Checks before enabling sprint mode, such as engery level etc
    } else {
 	   DisableSprint(); //Disengage sprint system
    }
 
-   if (USE_MELEE && (KeyboardState [KeyMap.fkAim] & 128) && MeleeTime == 0 && Weapon.state && (RealTime - LastMeleeTime > 250)) {
+   if (USE_MELEE && KeyHeld(KeyMap.fkAim) && MeleeTime == 0 && Weapon.state && (RealTime - LastMeleeTime > 250)) {
 	   // Melee test
 	   MeleeTime = 1;
 	}
 
    /* == Feature Addition, 4.13.09, ADP: Weapon Ironsights == */
-   if (!USE_MELEE && (KeyboardState [KeyMap.fkAim] & 128) && Weapon.state) {
+   // Aim only once the weapon is fully drawn (state 2): with the aim
+   // key also bound to weapon show (right mouse), a tap that draws
+   // the weapon must not flash straight into the aim zoom.
+   if (!USE_MELEE && KeyHeld(KeyMap.fkAim) && Weapon.state == 2) {
 	   //-> If player is pressing aim key and not in aim, then go aim. Else, return to rest or stay in position
 	   if (Weapon.ironsights != 2 && Weapon.ironsights != 3 && WeapInfo[CurrentWeapon].Optic != 1)
 		   // if weapon is not going aim and is not in aim, then go aim
@@ -1755,29 +1970,33 @@ void ProcessControls()
    }
 
 
-   if (KeyboardState [KeyMap.fkStrafe] & 128) KeyFlags+=kfStrafe;   
+   // fkStrafe==0 (unbound, e.g. menu-created saves) must never read as
+   // held: KeyboardState[0] is not a real key, and treating it as the
+   // strafe modifier made horizontal mouse movement strafe (A/D-like)
+	// instead of turning the camera.
+   if (KeyHeld(KeyMap.fkStrafe)) KeyFlags+=kfStrafe;
 
-   if (KeyboardState [KeyMap.fkForward ] & 128) KeyFlags+=kfForward;  
-   if (KeyboardState [KeyMap.fkBackward] & 128) KeyFlags+=kfBackward;   
+   if (KeyHeld(KeyMap.fkForward)) KeyFlags+=kfForward;  
+   if (KeyHeld(KeyMap.fkBackward)) KeyFlags+=kfBackward;   
    
-   if (KeyboardState [KeyMap.fkUp   ] & 128)  KeyFlags+=kfLookUp;  
-   if (KeyboardState [KeyMap.fkDown ] & 128)  KeyFlags+=kfLookDn;
+   if (KeyHeld(KeyMap.fkUp))  KeyFlags+=kfLookUp;  
+   if (KeyHeld(KeyMap.fkDown))  KeyFlags+=kfLookDn;
 
    if (KeyFlags & kfStrafe) {
-    if (KeyboardState [KeyMap.fkLeft ] & 128)  KeyFlags+=kfSLeft;  
-    if (KeyboardState [KeyMap.fkRight] & 128) KeyFlags+=kfSRight;   
+    if (KeyHeld(KeyMap.fkLeft))  KeyFlags+=kfSLeft;  
+    if (KeyHeld(KeyMap.fkRight)) KeyFlags+=kfSRight;   
    } else {
-	if (KeyboardState [KeyMap.fkLeft ] & 128)  KeyFlags+=kfLeft;  
-    if (KeyboardState [KeyMap.fkRight] & 128) KeyFlags+=kfRight;   
+	if (KeyHeld(KeyMap.fkLeft))  KeyFlags+=kfLeft;  
+    if (KeyHeld(KeyMap.fkRight)) KeyFlags+=kfRight;   
    }
 
-   if (KeyboardState [KeyMap.fkSLeft]  & 128) KeyFlags+=kfSLeft;   
-   if (KeyboardState [KeyMap.fkSRight] & 128) KeyFlags+=kfSRight;   
+   if (KeyHeld(KeyMap.fkSLeft)) KeyFlags+=kfSLeft;   
+   if (KeyHeld(KeyMap.fkSRight)) KeyFlags+=kfSRight;   
    
 
-   if (KeyboardState [KeyMap.fkJump] & 128) KeyFlags+=kfJump;   
+   if (KeyHeld(KeyMap.fkJump)) KeyFlags+=kfJump;   
    
-   if (KeyboardState [KeyMap.fkCall] & 128) 
+   if (KeyHeld(KeyMap.fkCall)) 
 	 if (!(_KeyFlags & kfCall)) KeyFlags+=kfCall;
 
    DeltaT = (float)TimeDt / 1000.f;
@@ -2228,6 +2447,8 @@ void ProcessGame()
     _GameState = 1;
 	strcpy(USE_MESSAGE, "");
 
+	if (blActive && !TypingMode) ClipCursorToGameWindow();
+
     if (NeedRVM) {		
 		SetWindowPos(hwndMain, HWND_TOP, 0,0,0,0,  SWP_SHOWWINDOW);
 		SetFocus(hwndMain);							    
@@ -2272,9 +2493,320 @@ void ProcessGame()
 
 
 
+// Optional CE-mod data files (supply ship, ammo bag, console picture) are
+// not present in the retail Carnivores 2 HUNTDAT set. Loading them
+// unconditionally halted startup with this data. When missing, leave the
+// zero-initialised TCharacterInfo/TPicture untouched: in the DX9 build the
+// corresponding render paths are stubs, and the sound helpers already
+// ignore NULL lpData (AddVoice3dv/SetAmbient3d in A_SOFT.DLL).
+static BOOL DataFileExists(const char* fname)
+{
+	DWORD attr = GetFileAttributesA(fname);
+	return attr != INVALID_FILE_ATTRIBUTES && !(attr & FILE_ATTRIBUTE_DIRECTORY);
+}
+
+static void LoadOptionalCharacterInfo(TCharacterInfo &chinfo, char* FName)
+{
+	if (!DataFileExists(FName)) {
+		PrintLog("Optional data file missing, feature disabled: ");
+		PrintLog(FName);
+		PrintLog("\n");
+		return;
+	}
+	LoadCharacterInfo(chinfo, FName);
+}
+
+static void LoadOptionalPictureTGA(TPicture &pic, char* pname)
+{
+	if (!DataFileExists(pname)) {
+		PrintLog("Optional data file missing, feature disabled: ");
+		PrintLog(pname);
+		PrintLog("\n");
+		return;
+	}
+	LoadPictureTGA(pic, pname);
+}
+
+void SetupRes(); // CE_Game.cpp
+
+//================== Pre-game main menu ===================
+// The retail Carnivores 2 launcher presented this menu (area, weapons,
+// target dinosaur, equipment, options) and then started the renderer
+// with prj=/din=/wep=/dtm= arguments and a trophy save. That launcher
+// is not part of this source tree, so without it the renderer went
+// straight into the default area. This menu fills that role: keyboard
+// controlled (Up/Down select, Left/Right change, Enter confirm/toggle),
+// drawn with the shared DrawPicture/PrintText primitives so it works
+// in both the software and DX9 renderers. It runs before
+// StartLoading()/LoadResources() so choices (ProjectName,
+// OptDayNight, brightness) apply to resource loading. Returns FALSE
+// if the user chose to quit.
+static BOOL RunPreGameMenu()
+{
+	static const char* areaNames[6] = { "AREA1", "AREA2", "AREA3", "AREA4", "AREA5", "trophy" };
+	static const char* areaLabels[6] = { "Area 1", "Area 2", "Area 3", "Area 4", "Area 5", "Trophy Room" };
+	static const char* dayLabels[3] = { "Morning", "Day", "Night" };
+	static const char* resLabels[6] = { "320x240", "400x300", "512x384", "640x480", "800x600", "1024x768" };
+	static const char* fallbackDinoNames[9] = {
+		"Parasaurolophus", "Ankylosaurus", "Stegosaurus", "Allosaurus",
+		"Chasmosaurus", "Velociraptor", "Spinosaurus", "Ceratosaurus", "T-Rex"
+	};
+	const int dinoCount = 9;      // AI 10..18
+	const int weaponCount = 6;    // _res.txt order
+
+	int areaIdx = 0;
+	for (int i = 0; i < 6; i++)
+		if (strstr(ProjectName, areaNames[i])) areaIdx = i;
+	int weaponIdx = 0;
+	for (int i = 0; i < weaponCount; i++)
+		if (WeaponPres & (1 << i)) { weaponIdx = i; break; }
+	int dinoIdx = 0;
+	for (int i = 0; i < dinoCount; i++)
+		if (TargetDino & (1 << (10 + i))) { dinoIdx = i; break; }
+	int dayIdx = OptDayNight; if (dayIdx < 0 || dayIdx > 2) dayIdx = 1;
+	int resIdx = OptRes; if (resIdx < 0 || resIdx > 5) resIdx = 3;
+	int brightness = OptBrightness; if (brightness < 0) brightness = 0; if (brightness > 255) brightness = 255;
+
+	// items: 0 area, 1 weapon, 2 dino, 3 time, 4..9 tool toggles,
+	// 10 brightness, 11 resolution (soft only), then Start, then Quit
+#ifdef _soft
+	const int itemCount = 14; // ... + resolution(11), Start(12), Quit(13)
+#else
+	const int itemCount = 13; // DX9 resolution fixed 1024x768: Start(11), Quit(12)
+#endif
+	int sel = 0;
+	BOOL done = FALSE;
+	BOOL startGame = FALSE;
+
+	TPicture menuPic;
+	memset(&menuPic, 0, sizeof(menuPic));
+	if (DataFileExists("HUNTDAT\\MENU\\menu2.tga"))
+		LoadPictureTGA(menuPic, "HUNTDAT\\MENU\\menu2.tga");
+
+	// Make the window visible at game size for the software renderer
+	// (Activate3DHardware has not run yet; DX9 window is already sized).
+	SetWindowPos(hwndMain, HWND_TOP,
+		(GetSystemMetrics(SM_CXSCREEN) - WinW) / 2, (GetSystemMetrics(SM_CYSCREEN) - WinH) / 2,
+		WinW, WinH, SWP_SHOWWINDOW);
+	SetFocus(hwndMain);
+	while (ShowCursor(TRUE) < 0); // menu needs the cursor visible (loop until shown)
+	ClipCursor(NULL); // never confined in the menu
+	RawMouseDX = 0; MouseMoveDX = 0; g_haveLastMousePt = FALSE; RawMouseDY = 0; MouseMoveDY = 0;
+	const int menuItemTop = WinH / 8 + 56; // must match draw code below
+
+	PrintLog("[MENU] pre-game menu opened\n");
+	while (!done) {
+		MSG msg;
+		while (PeekMessage(&msg, NULL, NULL, NULL, PM_REMOVE)) {
+			if (msg.message == WM_QUIT) { done = TRUE; break; }
+			if (msg.message == WM_MOUSEMOVE || msg.message == WM_LBUTTONDOWN) {
+				POINT pt = msg.pt;
+				ScreenToClient(hwndMain, &pt);
+				for (int i = 0; i < itemCount; i++)
+					if (pt.y >= menuItemTop + i * 18 - 4 && pt.y < menuItemTop + i * 18 + 14) { sel = i; break; }
+				if (msg.message == WM_LBUTTONDOWN) {
+					if (sel == itemCount - 2) { done = TRUE; startGame = TRUE; }
+					else if (sel == itemCount - 1) { done = TRUE; }
+					else if (sel >= 4 && sel <= 9) {
+						switch (sel) {
+						case 4: RadarMode = !RadarMode; break;
+						case 5: ObservMode = !ObservMode; break;
+						case 6: CamoMode = !CamoMode; break;
+						case 7: ScentMode = !ScentMode; break;
+						case 8: Supply = !Supply; break;
+						case 9: DoubleAmmo = !DoubleAmmo; break;
+						}
+					} else {
+						switch (sel) {
+						case 0: areaIdx = (areaIdx + 1) % 6; break;
+						case 1: weaponIdx = (weaponIdx + 1) % weaponCount; break;
+						case 2: dinoIdx = (dinoIdx + 1) % dinoCount; break;
+						case 3: dayIdx = (dayIdx + 1) % 3; break;
+						case 10:
+							brightness += 16;
+							if (brightness > 255) brightness = 255;
+							break;
+#ifdef _soft
+						case 11:
+							resIdx++;
+							if (resIdx > 5) resIdx = 5;
+							OptRes = resIdx;
+							SetupRes();
+							SetWindowPos(hwndMain, HWND_TOP,
+								(GetSystemMetrics(SM_CXSCREEN) - WinW) / 2, (GetSystemMetrics(SM_CYSCREEN) - WinH) / 2,
+								WinW, WinH, SWP_SHOWWINDOW);
+							break;
+#endif
+						}
+					}
+				}
+			}
+			else if (msg.message == WM_KEYDOWN) {
+				int vk = (int)msg.wParam;
+				if (vk == VK_UP) { sel = (sel + itemCount - 1) % itemCount; }
+				else if (vk == VK_DOWN) { sel = (sel + 1) % itemCount; }
+				else if (vk == VK_LEFT || vk == VK_RIGHT) {
+					int dir = (vk == VK_RIGHT) ? 1 : -1;
+					switch (sel) {
+					case 0: areaIdx = (areaIdx + dir + 6) % 6; break;
+					case 1: weaponIdx = (weaponIdx + dir + weaponCount) % weaponCount; break;
+					case 2: dinoIdx = (dinoIdx + dir + dinoCount) % dinoCount; break;
+					case 3: dayIdx = (dayIdx + dir + 3) % 3; break;
+					case 4: RadarMode = !RadarMode; break;
+					case 5: ObservMode = !ObservMode; break;
+					case 6: CamoMode = !CamoMode; break;
+					case 7: ScentMode = !ScentMode; break;
+					case 8: Supply = !Supply; break;
+					case 9: DoubleAmmo = !DoubleAmmo; break;
+					case 10:
+						brightness += dir * 16;
+						if (brightness < 0) brightness = 0;
+						if (brightness > 255) brightness = 255;
+						break;
+#ifdef _soft
+					case 11:
+						resIdx += dir;
+						if (resIdx < 0) resIdx = 0;
+						if (resIdx > 5) resIdx = 5;
+						OptRes = resIdx;
+						SetupRes();
+						SetWindowPos(hwndMain, HWND_TOP,
+							(GetSystemMetrics(SM_CXSCREEN) - WinW) / 2, (GetSystemMetrics(SM_CYSCREEN) - WinH) / 2,
+							WinW, WinH, SWP_SHOWWINDOW);
+						break;
+#endif
+					}
+				}
+				else if (vk == VK_RETURN || vk == VK_SPACE) {
+					if (sel == itemCount - 2) { done = TRUE; startGame = TRUE; }
+					else if (sel == itemCount - 1) { done = TRUE; }
+					else if (sel >= 4 && sel <= 9) {
+						// Enter on a toggle item flips it (same as Left/Right)
+						switch (sel) {
+						case 4: RadarMode = !RadarMode; break;
+						case 5: ObservMode = !ObservMode; break;
+						case 6: CamoMode = !CamoMode; break;
+						case 7: ScentMode = !ScentMode; break;
+						case 8: Supply = !Supply; break;
+						case 9: DoubleAmmo = !DoubleAmmo; break;
+						}
+					}
+				}
+				else if (vk == VK_ESCAPE) { done = TRUE; startGame = FALSE; }
+			} else {
+				TranslateMessage(&msg);
+				DispatchMessage(&msg);
+			}
+		}
+		if (done) break;
+
+		// ---- draw ----
+		if (lpVideoBuf) FillMemory(lpVideoBuf, 1024 * 768 * 2, 0);
+		if (menuPic.lpImage && menuPic.W > 0) {
+			int px = (WinW - menuPic.W) / 2; if (px < 0) px = 0;
+			int py = (WinH - menuPic.H) / 2; if (py < 0) py = 0;
+			DrawPicture(px, py, menuPic);
+		}
+		HFONT oldFont = (HFONT)SelectObject(hdcCMain, fnt_Midd);
+		SetBkMode(hdcCMain, TRANSPARENT);
+		int cx = WinW / 2;
+		int y = WinH / 8;
+		{
+			const char* title = "CARNIVORES CE";
+			PrintText((LPSTR)title, cx - GetTextW(hdcCMain, (LPSTR)title) / 2, y, RGB(255, 220, 120));
+			y += 22;
+			const char* sub = "Main Menu - select your hunt";
+			PrintText((LPSTR)sub, cx - GetTextW(hdcCMain, (LPSTR)sub) / 2, y, RGB(180, 200, 255));
+		}
+		SelectObject(hdcCMain, fnt_Small);
+		y += 34;
+		char line[256];
+		int itemY[16];
+		for (int i = 0; i < itemCount; i++) itemY[i] = y + i * 18;
+		// value strings per item
+		const char* dinoName = fallbackDinoNames[dinoIdx];
+		{
+			int ci = AI_to_CIndex[10 + dinoIdx];
+			if (ci >= 0 && ci < 64 && DinoInfo[ci][0].Name && DinoInfo[ci][0].Name[0])
+				dinoName = DinoInfo[ci][0].Name;
+		}
+		struct MenuRow { const char* label; char value[128]; };
+		MenuRow rows[16];
+		wsprintf(rows[0].value, "< %s >", areaLabels[areaIdx]); rows[0].label = "Hunting area:";
+		wsprintf(rows[1].value, "< %s >", (weaponIdx < TotalW && WeapInfo[weaponIdx].Name && WeapInfo[weaponIdx].Name[0]) ? WeapInfo[weaponIdx].Name : (weaponIdx == 0 ? "Pistol" : weaponIdx == 1 ? "Shotgun" : weaponIdx == 2 ? "Double-Barreled Shotgun" : weaponIdx == 3 ? "Crossbow" : weaponIdx == 4 ? "Rifle" : "Sniper Rifle"));
+		rows[1].label = "Starting weapon:";
+		wsprintf(rows[2].value, "< %s >", dinoName); rows[2].label = "Target dinosaur:";
+		wsprintf(rows[3].value, "< %s >", dayLabels[dayIdx]); rows[3].label = "Time of day:";
+		wsprintf(rows[4].value, RadarMode ? "ON" : "OFF"); rows[4].label = "Radar:";
+		wsprintf(rows[5].value, ObservMode ? "ON" : "OFF"); rows[5].label = "Observe (binocular ID):";
+		wsprintf(rows[6].value, CamoMode ? "ON" : "OFF"); rows[6].label = "Camouflage:";
+		wsprintf(rows[7].value, ScentMode ? "ON" : "OFF"); rows[7].label = "Scent cover:";
+		wsprintf(rows[8].value, Supply ? "ON" : "OFF"); rows[8].label = "Supply ship:";
+		wsprintf(rows[9].value, DoubleAmmo ? "ON" : "OFF"); rows[9].label = "Double ammo:";
+		wsprintf(rows[10].value, "< %d %% >", brightness * 100 / 255); rows[10].label = "Brightness:";
+#ifdef _soft
+		wsprintf(rows[11].value, "< %s >", resLabels[resIdx]); rows[11].label = "Resolution:";
+		int startItem = 12, quitItem = 13 - 1;
+		(void)startItem; (void)quitItem;
+#else
+		wsprintf(rows[11].value, "Start Hunt"); rows[11].label = "";
+#endif
+		rows[itemCount - 2].label = ""; wsprintf(rows[itemCount - 2].value, ">> START HUNT <<");
+		rows[itemCount - 1].label = ""; wsprintf(rows[itemCount - 1].value, "Quit");
+		for (int i = 0; i < itemCount; i++) {
+			int col = (i == sel) ? RGB(255, 220, 120) : RGB(200, 200, 200);
+			char buf[256];
+			if (i == sel) wsprintf(buf, "> %s %s", rows[i].label, rows[i].value);
+			else wsprintf(buf, "  %s %s", rows[i].label, rows[i].value);
+			int tw = GetTextW(hdcCMain, buf);
+			PrintText(buf, cx - tw / 2, itemY[i], col);
+		}
+		y = itemY[itemCount - 1] + 36;
+		{
+			const char* hint = "Arrows/mouse: select/change   Enter/click: confirm   Esc: quit";
+			PrintText((LPSTR)hint, cx - GetTextW(hdcCMain, (LPSTR)hint) / 2, y, RGB(140, 160, 190));
+		}
+		SelectObject(hdcCMain, oldFont);
+		ShowVideo();
+		Sleep(30);
+	}
+
+	while (ShowCursor(FALSE) >= 0); // hide again for gameplay
+	RawMouseDX = 0; MouseMoveDX = 0; g_haveLastMousePt = FALSE; RawMouseDY = 0; MouseMoveDY = 0;
+
+	if (!startGame) {
+		PrintLog("[MENU] quit chosen\n");
+		return FALSE;
+	}
+
+	// Apply choices (the old launcher passed these as prj=/wep=/din=/dtm=)
+	wsprintf(ProjectName, "HUNTDAT\\AREAS\\%s", areaNames[areaIdx]);
+	WeaponPres = 1 << weaponIdx;
+	TargetDino = 1 << (10 + dinoIdx);
+	TargetCall = 10 + dinoIdx;
+	OptDayNight = dayIdx;
+	OptBrightness = brightness;
+	char applyLog[256];
+	wsprintf(applyLog, "[MENU] area=%s weapon=%d dino=%d day=%d radar=%d observ=%d camo=%d scent=%d supply=%d double=%d bright=%d\n",
+		ProjectName, weaponIdx, dinoIdx, dayIdx, (int)RadarMode, (int)ObservMode, (int)CamoMode, (int)ScentMode, (int)Supply, (int)DoubleAmmo, brightness);
+	PrintLog(applyLog);
+	if (menuPic.lpImage) { _HeapFree(Heap, 0, menuPic.lpImage); menuPic.lpImage = NULL; }
+	return TRUE;
+}
+
 int PASCAL WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance,
 			       LPSTR lpszCmdLine, int nCmdShow)
 {
+	// Per-monitor DPI awareness: without it, Windows virtualizes
+	// coordinates when display scaling != 100%, desyncing cursor/window
+	// positions from VideoCX/VideoCY (constant mouse-look drift).
+	SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+
+	// Windowed mode must be known before Init3DHardware (which parses
+	// the same flags again via ProcessCommandLine inside InitEngine).
+	if (lpszCmdLine && (strstr(lpszCmdLine, "-window") || strstr(lpszCmdLine, "windowed") || strstr(lpszCmdLine, "win=1")))
+		g_Windowed = TRUE;
+
 	char exePath[MAX_PATH];
     DWORD pathLength = GetModuleFileNameA(NULL, exePath, MAX_PATH);
     
@@ -2335,6 +2867,15 @@ int PASCAL WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance,
 	InitNetwork();
 	PrintLog("[DIAG] InitNetwork: returned\n"); //YAY!
 
+	if (!g_LaunchedWithProject && !RunPreGameMenu()) {
+		PrintLog("Menu quit; shutting down.\n");
+		Audio_Shutdown();
+		ShutdownSoundEngine();
+		DestroyNetwork();
+		CloseLog();
+		return 0;
+	}
+
 	PrintLog("[DIAG] StartLoading: entering\n");
 	StartLoading();
 	PrintLog("[DIAG] StartLoading: returned\n");    
@@ -2359,8 +2900,8 @@ int PASCAL WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance,
 	LoadCharacterInfo(ShipModel, "HUNTDAT\\ship2a.car"); 
 	LoadCharacterInfo(WindModel, "HUNTDAT\\WIND.CAR");
 
-    LoadCharacterInfo(SShipModel, "HUNTDAT\\sship1.car"); 
-    LoadCharacterInfo(AmmoModel, "HUNTDAT\\bag1.car"); 
+    LoadOptionalCharacterInfo(SShipModel, "HUNTDAT\\sship1.car");
+    LoadOptionalCharacterInfo(AmmoModel, "HUNTDAT\\bag1.car");
 	PrintLog("done\n");
 
 	//-> Only display this if in software mode...
@@ -2390,7 +2931,7 @@ int PASCAL WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance,
 	LoadPictureTGA(ExitPic,    "HUNTDAT\\MENU\\exit.tga");        conv_pic(ExitPic);
 	LoadPictureTGA(TrophyExit, "HUNTDAT\\MENU\\trophy_e.tga");    conv_pic(TrophyExit);		
 	LoadPictureTGA(MapPic,     "HUNTDAT\\MENU\\mapframe.tga");    conv_pic(MapPic);
-	LoadPictureTGA(ConsolePic,   "HUNTDAT\\MENU\\console.tga");	  conv_pic(ConsolePic);
+	LoadOptionalPictureTGA(ConsolePic,   "HUNTDAT\\MENU\\console.tga");	  conv_pic(ConsolePic);
 		
 	LoadPictureTGA(TFX_ENVMAP,    "HUNTDAT\\FX\\envmap.tga");   ApplyAlphaFlags(TFX_ENVMAP.lpImage, TFX_ENVMAP.W*TFX_ENVMAP.W);
 	LoadPictureTGA(TFX_SPECULAR,  "HUNTDAT\\FX\\specular.tga"); ApplyAlphaFlags(TFX_SPECULAR.lpImage, TFX_SPECULAR.W*TFX_SPECULAR.W);
@@ -2426,8 +2967,16 @@ int PASCAL WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance,
 			QUITMODE=2;
 		}
 		if (!QUITMODE)
-        if (blActive) ProcessGame();                  
-                 else Sleep(100); 
+        if (blActive) ProcessGame();
+                 else {
+                    // Not active yet (e.g. launched from the menu launcher
+                    // which minimized itself): keep trying to raise the
+                    // game window for a few seconds instead of sitting
+                    // invisible/paused behind other windows.
+                    static int fgRetries = 0;
+                    if (fgRetries < 50) { ActivateGameWindow(); fgRetries++; }
+                    Sleep(100);
+                 }
 	  }
 
      

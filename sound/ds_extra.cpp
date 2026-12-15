@@ -14,13 +14,13 @@ int __stdcall DllMain(HINSTANCE hInstance, DWORD dwReason, void*)
 extern HANDLE hlog;
 
 
-int Audio_GetVersion()
+int WINAPI Audio_GetVersion()
 {
 	return 0x00010002;
 }
 
 
-void Audio_SetEnvironment(int, float)
+void WINAPI Audio_SetEnvironment(int, float)
 {
 }
 
