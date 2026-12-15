@@ -7795,7 +7795,6 @@ replace3:
    }
 
 #endif
-
    int TC = 0;
    int TDi[15];
    TDi[0] = 10; //Hunter

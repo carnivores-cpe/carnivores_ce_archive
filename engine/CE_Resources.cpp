@@ -124,7 +124,7 @@ int DitherHi(int C)
 {
   int d = C & 255;  
   C = C / 256;
-  if (rand() * 255 / RAND_MAX < d) C++;
+  if ((long long)rand() * 255 / RAND_MAX < d) C++; // 64-bit: avoid overflow with 31-bit rand()
   if (C>31) C=31;
   return C;
 }
@@ -175,7 +175,7 @@ void CreateDivTable()
 
   for (int y=0; y<32; y++)
    for (int x=0; x<32; x++)
-    RandomMap[y][x] = rand() * 1024 / RAND_MAX;
+    RandomMap[y][x] = (int)((long long)rand() * 1024 / RAND_MAX); // 64-bit intermediate (see siRand)
 }
 
 

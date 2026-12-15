@@ -72,8 +72,10 @@ ln -s /path/to/your/HUNTDAT HUNTDAT
   64-bit layout is byte-identical to the 32-bit Windows one
   (1672 bytes) and Windows saves load as-is. Both binaries also
   size-check the file and fall back to defaults on a mismatch.
-- Mouse look uses the `WM_MOUSEMOVE` fallback path (no Raw Input on
-  Linux/SDL2 here); cursor recentering keeps it confined in-game.
+- Mouse look during gameplay uses SDL relative mouse mode (engaged
+  via the engine's cursor clip); menus use absolute positioning.
+  Cursor warps under XWayland proved unreliable (ignored or
+  duplicated echoes), so gameplay never warps.
 - The menu's legacy `waveOut` diagnostic probe is stubbed; menu
   music/clicks go through the OpenAL backend as on Windows.
 - Software/Direct3D renderers remain Windows-only (`_soft`/`_d3d`

@@ -87,7 +87,12 @@ float VectorLength(Vector3d v)
 
 int siRand(int R)
 {
-  return (rand() * (R * 2 +1)) / RAND_MAX - R;
+  // 64-bit intermediate: with glibc's 31-bit rand() the plain int
+  // product rand()*(2R+1) overflows and collapses to ~-R, which
+  // pinned every map-center spawn (brachi/main hunted dinos) to a
+  // fixed rejected position - no targeted dinos ever spawned on
+  // Linux (no radar dots, nothing for the hunter call to attract).
+  return (int)(((long long)rand() * (2LL * R + 1)) / RAND_MAX) - R;
 }
 
 

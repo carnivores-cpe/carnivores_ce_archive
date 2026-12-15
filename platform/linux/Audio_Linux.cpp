@@ -10,6 +10,7 @@
  */
 #include "windows.h"
 #undef fopen
+#include <cstdlib>
 
 #include <map>
 #include <string>
@@ -166,14 +167,22 @@ static ALuint get_buffer(const short* data, int lenBytes)
     return buf;
 }
 
-/* Extra far fade from CalcLRVolumes: beyond d=6000 (dist-512) the
- * gain additionally falls to 0 at d=10000. */
-static float far_fade(float dist)
+/* Distance curve from the original mixer's CalcLRVolumes
+ * (sound/Audio.cpp): d = dist - 512 (MIN_RADIUS); k = 1 inside the
+ * radius, else 1224/(1224+d); beyond d=6000 an extra linear fade
+ * reaches 0 at d=10000. Applied manually while the OpenAL distance
+ * model is AL_NONE - stacking OpenAL's own inverse-distance
+ * attenuation on top buried mid-range positional voices. */
+#define AL_NONE 0xD005
+static float dist_attenuation(float dist)
 {
     float d = dist - 512.0f;
-    if (d <= 6000.0f) return 1.0f;
-    float f = (4000.0f - (d - 6000.0f)) / 4000.0f;
-    return f < 0.0f ? 0.0f : f;
+    float k = (d <= 0.0f) ? 1.0f : 1224.0f / (1224.0f + d);
+    if (d > 6000.0f) {
+        float f = (4000.0f - (d - 6000.0f)) / 4000.0f;
+        k *= f < 0.0f ? 0.0f : f;
+    }
+    return k;
 }
 
 static void apply_listener()
@@ -272,7 +281,8 @@ void WINAPI InitAudioSystem(HWND, HANDLE hlog, int)
         g_ctx = nullptr; g_dev = nullptr;
         return;
     }
-    if (p_alDistanceModel) p_alDistanceModel(AL_INVERSE_DISTANCE_CLAMPED);
+    /* Manual distance curve (dist_attenuation); no OpenAL model. */
+    if (p_alDistanceModel) p_alDistanceModel(AL_NONE);
 
     pthread_mutex_lock(&g_audioMutex);
     p_alGenSources(MAX_CHANNEL + 2, g_allSources);
@@ -378,7 +388,11 @@ void WINAPI SetAmbient3d(int length, short int* lpdata, float cx, float cy, floa
         g_ambient3dData = lpdata;
         g_ambient3dLen = length;
         p_alSourcei(g_ambient3dSource, AL_BUFFER, (ALint)buf);
-        p_alSourcef(g_ambient3dSource, AL_GAIN, 0.70f);
+    }
+    {
+        float dx = cx - g_camX, dy = cy - g_camY, dz = cz - g_camZ;
+        float dist = sqrtf(dx * dx + dy * dy + dz * dz);
+        p_alSourcef(g_ambient3dSource, AL_GAIN, 0.70f * dist_attenuation(dist));
     }
     p_alSource3f(g_ambient3dSource, AL_POSITION, cx, cy, cz);
     ALint state = 0;
@@ -405,15 +419,36 @@ void WINAPI AddVoice3dv(int length, short int* lpdata, float cx, float cy, float
 
     float gain = (vol / 256.0f) * 0.70f;
     bool is2d = (cx == 0.0f && cy == 0.0f && cz == 0.0f);
+    float dist = -1.0f;
     if (is2d) {
         p_alSourcei(src, AL_SOURCE_RELATIVE, AL_TRUE);
         p_alSource3f(src, AL_POSITION, 0, 0, 0);
     } else {
         float dx = cx - g_camX, dy = cy - g_camY, dz = cz - g_camZ;
-        float dist = sqrtf(dx * dx + dy * dy + dz * dz);
-        gain *= far_fade(dist);
+        dist = sqrtf(dx * dx + dy * dy + dz * dz);
+        gain *= dist_attenuation(dist);
         p_alSourcei(src, AL_SOURCE_RELATIVE, 0 /*AL_FALSE*/);
         p_alSource3f(src, AL_POSITION, cx, cy, cz);
+    }
+    {
+        static int dbgLeft = -1;
+        static int dbg2dLeft = 0;
+        static long dbgTotal = 0;
+        if (dbgLeft < 0) {
+            bool on = getenv("CARN_DEBUG_AUDIO") != nullptr;
+            dbgLeft = on ? 80 : 0;
+            dbg2dLeft = on ? 40 : 0;
+        }
+        dbgTotal++;
+        bool wantLog = false;
+        if (is2d) { if (dbg2dLeft > 0) { dbg2dLeft--; wantLog = true; } }
+        else if (dbgLeft > 0) { dbgLeft--; wantLog = true; }
+        if (wantLog) {
+            fprintf(stderr, "[DIAG][AUDIO] voice #%ld %s len=%d vol=%d dist=%.0f gain=%.3f cam=(%.0f,%.0f,%.0f) src=(%.0f,%.0f,%.0f)\n",
+                    dbgTotal, is2d ? "2d" : "3d", length, vol, (double)dist, (double)gain,
+                    (double)g_camX, (double)g_camY, (double)g_camZ,
+                    (double)cx, (double)cy, (double)cz);
+        }
     }
     p_alSourcei(src, AL_BUFFER, (ALint)buf);
     p_alSourcef(src, AL_GAIN, gain);

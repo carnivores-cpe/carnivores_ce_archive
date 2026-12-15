@@ -1604,6 +1604,11 @@ void ProcessPlayerMovement()
         MouseMoveDY = 0;
         mouseUsedMoveFallback = TRUE;
         if (REVERSEMS) mouseDY = -mouseDY;
+        // Clamp wild deltas (warp/focus discontinuities on some
+        // platforms can inject a huge one-frame jump; legit fast
+        // flicks stay well under these bounds at any sane framerate).
+        if (mouseDX >  160.f) mouseDX =  160.f; if (mouseDX < -160.f) mouseDX = -160.f;
+        if (mouseDY >  160.f) mouseDY =  160.f; if (mouseDY < -160.f) mouseDY = -160.f;
     } else if (!RawMouseEnabled) {
         mouseUsedPoll = TRUE;
         GetCursorPos(&ms);
@@ -1615,6 +1620,13 @@ void ProcessPlayerMovement()
         // the cursor is still at its desktop position).
         if (mouseDX >  80.f) mouseDX =  80.f; if (mouseDX < -80.f) mouseDX = -80.f;
         if (mouseDY >  80.f) mouseDY =  80.f; if (mouseDY < -80.f) mouseDY = -80.f;
+        // The very first poll happens before the cursor has ever
+        // been recentered: its offset from center is the desktop
+        // cursor position, not hand movement. Discard it (the
+        // recenter below primes the cursor for later polls).
+        static BOOL s_pollPrimed = FALSE;
+        if (!s_pollPrimed) { mouseDX = 0; mouseDY = 0; }
+        s_pollPrimed = TRUE;
     }
     // else: RawMouseEnabled but no events this frame -> no movement
     // (polling absolute cursor here would drift when the cursor is not
@@ -1637,7 +1649,15 @@ void ProcessPlayerMovement()
 		// not care where the cursor sits. The warp itself is not
 		// counted (reseed last point).
 		ResetMousePos();
-		g_haveLastMousePt = FALSE;
+		// Reseed at the center instead of discarding the next
+		// event: the cursor was just warped there, so the next
+		// WM_MOUSEMOVE delta from center is real movement. With
+		// haveLast=FALSE that first chunk (up to a frame of fast
+		// mouse travel, after coalescing) was thrown away every
+		// frame - the camera felt like it snagged/stuck.
+		g_lastMousePt.x = VideoCX;
+		g_lastMousePt.y = VideoCY;
+		g_haveLastMousePt = TRUE;
 	} //else {
 		//POINT newMouse;
 		//newMouse.x = ms.x;
