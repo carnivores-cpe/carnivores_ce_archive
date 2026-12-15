@@ -1270,8 +1270,16 @@ BOOL UpdateWindow(HWND hWnd)
 BOOL SetWindowPos(HWND hWnd, HWND, int X, int Y, int cx, int cy, UINT uFlags)
 {
     if (!hWnd) return FALSE;
-    if (!(uFlags & SWP_NOMOVE)) SDL_SetWindowPosition(hWnd, X, Y);
-    if (!(uFlags & SWP_NOSIZE) && cx > 0 && cy > 0) SDL_SetWindowSize(hWnd, cx, cy);
+    /* In fullscreen the window geometry is owned by the display
+     * mode: move/resize requests (mode switches on restart, the
+     * loading-splash shrink/restore) must be ignored or X11/Wayland
+     * compositors reconfigure the window and can kill the process. */
+    Uint32 flags = SDL_GetWindowFlags(hWnd);
+    bool fullscreen = (flags & SDL_WINDOW_FULLSCREEN) || (flags & SDL_WINDOW_FULLSCREEN_DESKTOP);
+    if (!fullscreen) {
+        if (!(uFlags & SWP_NOMOVE)) SDL_SetWindowPosition(hWnd, X, Y);
+        if (!(uFlags & SWP_NOSIZE) && cx > 0 && cy > 0) SDL_SetWindowSize(hWnd, cx, cy);
+    }
     if (uFlags & SWP_SHOWWINDOW) { SDL_ShowWindow(hWnd); SDL_RaiseWindow(hWnd); }
     return TRUE;
 }

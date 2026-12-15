@@ -915,7 +915,7 @@ void AddBloodTrail(TCharacter *cptr)
 	BloodTrail.Trail[BloodTrail.Count].pos.z+=siRand(32);
 	BloodTrail.Trail[BloodTrail.Count].pos.y = 
 		GetLandH(BloodTrail.Trail[BloodTrail.Count].pos.x,
-		         BloodTrail.Trail[BloodTrail.Count].pos.z)+4;
+		         BloodTrail.Trail[BloodTrail.Count].pos.z)+10; // hover above slopes so decals are not buried
 	BloodTrail.Count++;
 }
 

@@ -1425,7 +1425,7 @@ void DrawBloodTrail()
 		if (A1<=0) continue;
 		float alpha = (A1/224.f) * 0.85f;
 		glColor4f(0.30f, 0.02f, 0.02f, alpha);
-		const float R = 13.f;
+		const float R = 20.f;
 		for (int s=0; s<8; s++) {
 			float a0 = s * 0.78539816f, a1 = a0 + 0.78539816f;
 			glVertex3f(p.x, p.y, p.z);
@@ -1651,6 +1651,14 @@ void Activate3DHardware(void)
 
 void ShutDown3DHardware(void)
 {
+#ifdef _linux
+	// Restart (ESC+R) must not tear down the GL context or leave
+	// fullscreen: destroy/recreate around SDL fullscreen toggles
+	// crashes on real X11/Wayland (X errors kill the process).
+	// The context and texture cache survive a hunt restart;
+	// Activate3DHardware simply rebinds them.
+	if (RestartMode) return;
+#endif
 	if (g_glRc) {
 		wglMakeCurrent(g_glHdc, g_glRc);
 		for (int i = 0; i < g_texCacheCount; i++) if (g_texCache[i].tex) glDeleteTextures(1, &g_texCache[i].tex);
