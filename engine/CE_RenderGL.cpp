@@ -1556,7 +1556,12 @@ void Init3DHardware(void)
 	}
 	PrintLog("[GL] context ok\n");
 
+#ifdef _linux
+	if (!g_Windowed) WinCompat_SetFullscreen(TRUE);
+	WinCompat_ApplyViewport(SCREEN_WIDTH, SCREEN_HEIGHT);
+#else
 	glViewport(0, 0, SCREEN_WIDTH, SCREEN_HEIGHT);
+#endif
 	glEnable(GL_TEXTURE_2D);
 	glEnable(GL_DEPTH_TEST);
 	glDepthFunc(GL_LEQUAL);
@@ -1597,7 +1602,12 @@ void Activate3DHardware(void)
 	// the full game window size/position before presenting again.
 	SetVideoMode(SCREEN_WIDTH, SCREEN_HEIGHT);
 	wglMakeCurrent(g_glHdc, g_glRc);
+#ifdef _linux
+	if (!g_Windowed) WinCompat_SetFullscreen(TRUE);
+	WinCompat_ApplyViewport(SCREEN_WIDTH, SCREEN_HEIGHT);
+#else
 	glViewport(0, 0, SCREEN_WIDTH, SCREEN_HEIGHT);
+#endif
 	g_projNearSet = TRUE;
 	DxSetNearProj(FALSE);
 	ActivateGameWindow();
@@ -1613,6 +1623,9 @@ void ShutDown3DHardware(void)
 		wglMakeCurrent(NULL, NULL);
 		wglDeleteContext(g_glRc);
 		g_glRc = NULL;
+#ifdef _linux
+		WinCompat_SetFullscreen(FALSE);
+#endif
 	}
 	if (g_glHdc) { ReleaseDC(hwndMain, g_glHdc); g_glHdc = NULL; }
 	if (!g_Windowed) ChangeDisplaySettings(NULL, 0); // restore desktop mode

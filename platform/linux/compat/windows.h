@@ -1055,6 +1055,10 @@ BOOL SwapBuffers(HDC hDC);
 FILE* linux_fopen(const char* path, const char* mode);
 #define fopen linux_fopen
 
+/* Linux fullscreen letterbox helpers (used by CE_RenderGL). */
+void WinCompat_SetFullscreen(BOOL on);
+void WinCompat_ApplyViewport(int logicalW, int logicalH);
+
 /* Entry point provided by the engine (CE_Hunt.cpp / menu). */
 int WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine, int nCmdShow);
 

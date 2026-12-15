@@ -64,9 +64,10 @@ ln -s /path/to/your/HUNTDAT HUNTDAT
 
 ## Known limitations
 
-- **Windowed only**: no exclusive-fullscreen display-mode switching
-  on Linux yet (the game always opens a 1024×768 window; resizing
-  the window does not change the internal resolution).
+- **Fullscreen**: the game goes exclusive-desktop fullscreen when
+  Windowed is off, letterboxed to the 1024×768 (or 800×600)
+  logical picture; there is no true display-mode switch to lower
+  resolutions. Exiting a hunt returns cleanly to the menu.
 - **Save files**: the trophy format is all 4-byte fields, so the
   64-bit layout is byte-identical to the 32-bit Windows one
   (1672 bytes) and Windows saves load as-is. Both binaries also

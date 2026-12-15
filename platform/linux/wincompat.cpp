@@ -32,6 +32,7 @@
 #undef ChangeDisplaySettings
 #undef wsprintf
 
+#include <GL/gl.h>
 #include <deque>
 #include <map>
 #include <string>
@@ -53,6 +54,51 @@ static WNDPROC g_wndproc = nullptr;
 static std::deque<MSG> g_queue;
 static bool g_paintDirty = false;
 static int g_cursorCount = 1;
+
+/* Logical (1024x768 / 800x600) presentation size for fullscreen
+ * letterboxing; 0 = inactive (windowed, 1:1). */
+static int g_logW = 0, g_logH = 0;
+static int g_vpX = 0, g_vpY = 0, g_vpW = 0, g_vpH = 0;
+
+static void phys_to_logical(int& x, int& y)
+{
+    if (!g_logW || g_vpW <= 0) return;
+    x = (int)((x - g_vpX) * (float)g_logW / (float)g_vpW);
+    y = (int)((y - g_vpY) * (float)g_logH / (float)g_vpH);
+    if (x < 0) x = 0;
+    if (y < 0) y = 0;
+    if (x >= g_logW) x = g_logW - 1;
+    if (y >= g_logH) y = g_logH - 1;
+}
+
+static void logical_to_phys(int& x, int& y)
+{
+    if (!g_logW || g_vpW <= 0) return;
+    x = g_vpX + (int)((x * (float)g_vpW) / (float)g_logW);
+    y = g_vpY + (int)((y * (float)g_vpH) / (float)g_logH);
+}
+
+void WinCompat_SetFullscreen(BOOL on)
+{
+    if (g_mainWindow)
+        SDL_SetWindowFullscreen(g_mainWindow, on ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0);
+}
+
+void WinCompat_ApplyViewport(int logicalW, int logicalH)
+{
+    g_logW = logicalW;
+    g_logH = logicalH;
+    int dw = logicalW, dh = logicalH;
+    if (g_mainWindow) SDL_GL_GetDrawableSize(g_mainWindow, &dw, &dh);
+    float sx = dw / (float)logicalW;
+    float sy = dh / (float)logicalH;
+    float s = sx < sy ? sx : sy;
+    g_vpW = (int)(logicalW * s);
+    g_vpH = (int)(logicalH * s);
+    g_vpX = (dw - g_vpW) / 2;
+    g_vpY = (dh - g_vpH) / 2;
+    glViewport(g_vpX, g_vpY, g_vpW, g_vpH);
+}
 
 struct ProcInfo {
     pid_t pid;
@@ -1128,6 +1174,11 @@ HWND CreateWindowA(LPCSTR lpClassName, LPCSTR lpWindowName,
 BOOL DestroyWindow(HWND hWnd)
 {
     if (hWnd == g_mainWindow) {
+        /* Win32 DestroyWindow synchronously sends WM_DESTROY (the
+         * engine's handler posts WM_QUIT, which ends its message
+         * loop - without this the Linux build spins forever after
+         * the hunt-exit shutdown path destroys the window). */
+        if (g_wndproc) g_wndproc(hWnd, WM_DESTROY, 0, 0);
         SDL_DestroyWindow(g_mainWindow);
         g_mainWindow = nullptr;
     }
@@ -1190,6 +1241,7 @@ BOOL ClientToScreen(HWND hWnd, POINT* lpPoint)
     if (!hWnd || !lpPoint) return FALSE;
     int x = 0, y = 0;
     client_origin(hWnd, x, y);
+    logical_to_phys(lpPoint->x, lpPoint->y);
     lpPoint->x += x; lpPoint->y += y;
     return TRUE;
 }
@@ -1200,6 +1252,7 @@ BOOL ScreenToClient(HWND hWnd, POINT* lpPoint)
     int x = 0, y = 0;
     client_origin(hWnd, x, y);
     lpPoint->x -= x; lpPoint->y -= y;
+    phys_to_logical(lpPoint->x, lpPoint->y);
     return TRUE;
 }
 
@@ -1301,7 +1354,11 @@ static void pump_sdl_events()
                 g_warpX = g_warpY = -1;
                 break;
             }
-            push_msg(WM_MOUSEMOVE, ev.motion.state, make_mouse_lparam(ev.motion.x, ev.motion.y), ev.motion.x, ev.motion.y);
+            {
+                int mx = ev.motion.x, my = ev.motion.y;
+                phys_to_logical(mx, my);
+                push_msg(WM_MOUSEMOVE, ev.motion.state, make_mouse_lparam(mx, my), mx, my);
+            }
             break;
         case SDL_MOUSEBUTTONDOWN:
         case SDL_MOUSEBUTTONUP: {
@@ -1311,7 +1368,11 @@ static void pump_sdl_events()
             if (ev.button.button == SDL_BUTTON_LEFT) { msg = down ? WM_LBUTTONDOWN : WM_LBUTTONUP; wp = MK_LBUTTON; }
             else if (ev.button.button == SDL_BUTTON_RIGHT) { msg = down ? WM_RBUTTONDOWN : WM_RBUTTONUP; wp = MK_RBUTTON; }
             else if (ev.button.button == SDL_BUTTON_MIDDLE) { msg = down ? WM_MBUTTONDOWN : WM_MBUTTONUP; wp = MK_MBUTTON; }
-            if (msg) push_msg(msg, wp, make_mouse_lparam(ev.button.x, ev.button.y), ev.button.x, ev.button.y);
+            if (msg) {
+                int bx = ev.button.x, by = ev.button.y;
+                phys_to_logical(bx, by);
+                push_msg(msg, wp, make_mouse_lparam(bx, by), bx, by);
+            }
             break;
         }
         case SDL_MOUSEWHEEL:
@@ -2154,7 +2215,8 @@ HGLRC wglGetCurrentContext(void) { return (HGLRC)SDL_GL_GetCurrentContext(); }
 BOOL wglMakeCurrent(HDC hDC, HGLRC hglrc)
 {
     SDL_Window* win = window_of_hdc(hDC);
-    if (!win || !hglrc) return FALSE;
+    if (!win) return FALSE;
+    /* NULL context = unbind (used before context deletion). */
     return SDL_GL_MakeCurrent(win, (SDL_GLContext)hglrc) == 0 ? TRUE : FALSE;
 }
 

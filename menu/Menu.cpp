@@ -1447,10 +1447,8 @@ void MenuEventInput(int32_t menu)
 
 	uint8_t id = g_MenuItem.GetID(g_CursorPos.x / 2, g_CursorPos.y / 2);
 
-	if (g_KeyboardState[VK_LBUTTON] & 128) {
-		MenuSoundGo();
-		//AddVoice(g_MenuSound_Go.m_Length, g_MenuSound_Go.m_Data);
-	}
+	// (Select sound is played by the individual button/option
+	// handlers below, not on every click.)
 
 	if (menu == MENU_CREDITS)
 	{
@@ -1604,6 +1602,7 @@ void MenuEventInput(int32_t menu)
 
 					if (g_KeyboardState[VK_LBUTTON] & 128) // Left Click
 					{
+						MenuSoundGo();
 						if (m == OPT_GAME) {
 							MenuSet& menu = MenuOptions[OPT_GAME];
 							//int w = (menu.Rect.right - menu.Rect.left) - menu.Padding;

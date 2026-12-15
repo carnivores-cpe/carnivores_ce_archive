@@ -308,21 +308,44 @@ void WINAPI AudioSetCameraPos(float cx, float cy, float cz, float ca, float cb)
     g_camAlpha = ca; g_camBeta = cb;
     if (!g_audioActive) return;
     apply_listener();
-    /* Ramp the ambient bed toward its target (mirrors the original
-     * volume+=16 per ~93ms block crossfade). */
-    pthread_mutex_lock(&g_audioMutex);
-    if (g_ambientSource && g_ambientData) {
-        float step = g_ambientTargetGain / 16.0f;
-        if (g_ambientGain < g_ambientTargetGain) {
-            g_ambientGain += step;
-            if (g_ambientGain > g_ambientTargetGain) g_ambientGain = g_ambientTargetGain;
-        } else if (g_ambientGain > g_ambientTargetGain) {
-            g_ambientGain -= step;
-            if (g_ambientGain < g_ambientTargetGain) g_ambientGain = g_ambientTargetGain;
+    /* Ambient gain ramp runs on a dedicated thread (below): the
+     * menu never calls AudioSetCameraPos, so a per-frame ramp would
+     * leave its ambient bed silent forever. */
+}
+
+static void* ambient_ramp_thread(void*)
+{
+    while (g_audioActive) {
+        struct timespec ts{ 0, 93 * 1000 * 1000 };
+        nanosleep(&ts, nullptr);
+        pthread_mutex_lock(&g_audioMutex);
+        if (g_audioActive && g_ambientSource && g_ambientData) {
+            float step = g_ambientTargetGain / 16.0f;
+            if (g_ambientGain < g_ambientTargetGain) {
+                g_ambientGain += step;
+                if (g_ambientGain > g_ambientTargetGain) g_ambientGain = g_ambientTargetGain;
+            } else if (g_ambientGain > g_ambientTargetGain) {
+                g_ambientGain -= step;
+                if (g_ambientGain < g_ambientTargetGain) g_ambientGain = g_ambientTargetGain;
+            }
+            p_alSourcef(g_ambientSource, AL_GAIN, g_ambientGain);
         }
-        p_alSourcef(g_ambientSource, AL_GAIN, g_ambientGain);
+        pthread_mutex_unlock(&g_audioMutex);
     }
-    pthread_mutex_unlock(&g_audioMutex);
+    return nullptr;
+}
+
+static void ensure_ramp_thread()
+{
+    static bool started = false;
+    if (started) return;
+    started = true;
+    pthread_t th;
+    pthread_attr_t attr;
+    pthread_attr_init(&attr);
+    pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
+    pthread_create(&th, &attr, ambient_ramp_thread, nullptr);
+    pthread_attr_destroy(&attr);
 }
 
 void WINAPI SetAmbient(int length, short int* lpdata, int av)
@@ -341,6 +364,8 @@ void WINAPI SetAmbient(int length, short int* lpdata, int av)
     p_alSourcei(g_ambientSource, AL_BUFFER, (ALint)buf);
     p_alSourcef(g_ambientSource, AL_GAIN, 0.0f);
     p_alSourcePlay(g_ambientSource);
+    ensure_ramp_thread();
+    fprintf(stderr, "[DIAG][AUDIO] ambient set len=%d av=%d targetGain=%.3f\n", length, av, (double)g_ambientTargetGain);
     pthread_mutex_unlock(&g_audioMutex);
 }
 
