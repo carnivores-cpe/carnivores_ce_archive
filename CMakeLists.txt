@@ -79,6 +79,13 @@ if(DEFINED CARN_SYSROOT)
     # themselves, and pkg-config may drop the sysroot -L).
     target_link_directories(carnivores_gl PRIVATE
         ${CARN_SYSROOT}/usr/lib/aarch64-linux-gnu)
+    # The sysroot libSDL2.so references its own deps (pulse, wayland,
+    # xkbcommon...) which may not all be present; resolve what is
+    # here via rpath-link and tolerate the rest (the device system
+    # libraries provide them at runtime).
+    target_link_options(carnivores_gl PRIVATE
+        -Wl,--allow-shlib-undefined
+        -Wl,-rpath-link,${CARN_SYSROOT}/usr/lib/aarch64-linux-gnu)
 endif()
 target_link_libraries(carnivores_gl PRIVATE ${SDL2_LIBRARIES} ${CARN_GL_LIB} pthread dl m)
 target_compile_options(carnivores_gl PRIVATE
@@ -110,6 +117,9 @@ if(DEFINED CARN_SYSROOT)
         ${CARN_SYSROOT}/usr/include/aarch64-linux-gnu)
     target_link_directories(CarnivoresMenu PRIVATE
         ${CARN_SYSROOT}/usr/lib/aarch64-linux-gnu)
+    target_link_options(CarnivoresMenu PRIVATE
+        -Wl,--allow-shlib-undefined
+        -Wl,-rpath-link,${CARN_SYSROOT}/usr/lib/aarch64-linux-gnu)
 endif()
 target_link_libraries(CarnivoresMenu PRIVATE ${SDL2_LIBRARIES} ${CARN_GL_LIB} pthread dl m)
 # The menu's audio loader dlopens A_SOFT and resolves symbols from the

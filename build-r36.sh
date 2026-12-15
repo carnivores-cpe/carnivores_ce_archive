@@ -40,7 +40,7 @@ command -v cmake >/dev/null || die "cmake nao encontrado; instale com: sudo apt 
 # ---------------------------------------------------------------- sysroot
 SYSLIB="$SYSROOT/usr/lib/aarch64-linux-gnu"
 need_download=1
-[ -e "$SYSLIB/libSDL2.so" ] && [ -e "$SYSROOT/usr/include/GLES3/gl3.h" ] && need_download=0
+[ -e "$SYSLIB/libSDL2.so" ] && [ -e "$SYSLIB/libpulse.so.0" ] && [ -e "$SYSROOT/usr/include/GLES3/gl3.h" ] && need_download=0
 if [ "$need_download" = 1 ]; then
     log "Baixando bibliotecas ARM64 para $SYSROOT ..."
     mkdir -p "$SYSROOT"
@@ -51,6 +51,10 @@ if [ "$need_download" = 1 ]; then
         for pkg in \
             libsdl2-2.0-0:arm64 libsdl2-dev:arm64 \
             libopenal1:arm64 libdrm2:arm64 libgbm1:arm64 libegl1:arm64 \
+            libpulse0:arm64 libxcursor1:arm64 libxi6:arm64 libxrandr2:arm64 \
+            libxss1:arm64 libwayland-client0:arm64 libwayland-cursor0:arm64 \
+            libwayland-egl1:arm64 libxkbcommon0:arm64 libdecor-0-0:arm64 \
+            libdbus-1-3:arm64 libasound2t64:arm64 libasound2:arm64 \
             libgles2:arm64 libgles2-mesa-dev:arm64 libgles-dev:arm64 \
             libgl1-mesa-dev:arm64 libegl1-mesa-dev:arm64 libgl-dev:arm64; do
             apt-get download "$pkg" || echo "AVISO: pacote $pkg nao baixado (seguindo)"
@@ -118,7 +122,9 @@ cp "$BUILD_DIR/carnivores_gl" "$BUILD_DIR/CarnivoresMenu" "$OUT_DIR/"
 
 # Bundled runtime libs (used via LD_LIBRARY_PATH in run.sh). The
 # device's own libdrm/libgbm/GPU drivers are still required.
-for lib in libSDL2-2.0.so.0* libopenal.so.1*; do
+for lib in libSDL2-2.0.so.0* libopenal.so.1* libpulse*.so* libXcursor*.so* \
+           libXi*.so* libXrandr*.so* libXss*.so* libwayland*.so* \
+           libxkbcommon*.so* libdecor*.so* libasound*.so*; do
     # shellcheck disable=SC2086
     cp -a $SYSLIB/$lib "$OUT_DIR/lib/" 2>/dev/null || true
 done
