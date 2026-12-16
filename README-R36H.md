@@ -71,7 +71,20 @@ runtime; without it the game runs silent (logged at startup).
 ## Controls (gamepad)
 
 Menus are driven by a virtual cursor; gameplay uses the sticks
-directly. Start = Esc, Select = map.
+directly. Start = Esc, Select = map, and **Start+Select together
+quits the game** (the standard PortMaster chord).
+
+The R36H pad is a "GO-Super Gamepad". Some firmwares ship an SDL
+controller mapping that stops at the D-pad, leaving Start/Select
+disconnected (`SDL_CONTROLLER_BUTTON_START` never fires) — this
+is why other PortMaster ports don't read raw button indices:
+the launcher exports the full GO-Super mapping via
+`SDL_GAMECONTROLLERCONFIG` (`back/select=b12, start=b13`), and
+the shim additionally rebuilds that mapping from the device's
+real SDL GUID before opening the pad, with a device-scoped raw
+fallback (Start=13, Select=12) only for this exact pad name.
+Raw indices are never guessed on other pads (there, b8/b9 are
+the D-pad Up/Down buttons).
 
 | Input            | Menus              | Gameplay                    |
 |------------------|--------------------|-----------------------------|

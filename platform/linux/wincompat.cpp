@@ -1532,8 +1532,9 @@ static bool g_btnPrev[16] = { false };
 static Uint32 g_lastPadMs = 0;
 static Uint32 g_lastEscMs = 0;
 static int g_weaponCycle = 1;
-static bool g_rawBtn[16] = { false };
-static bool g_rawBtnPrev[16] = { false };
+static bool g_rawBtn[20] = { false };
+static bool g_rawBtnPrev[20] = { false };
+static bool g_padGoSuper = false; // pad is a "GO-Super Gamepad" (raw Start=13/Select=12)
 static float g_trigBase[2] = { 1.f, 1.f };
 static bool g_trigCalDone = false;
 static int g_trigCalFrames = 0;
@@ -1541,11 +1542,43 @@ static int g_trigCalFrames = 0;
 static void pad_open_first()
 {
     int n = SDL_NumJoysticks();
+    // GO-Super Gamepad (R36*/OGS family): several firmwares ship an
+    // SDL mapping that stops at the D-pad - BACK/START/L3/R3 stay
+    // silently disconnected. PortMaster ports normally receive the
+    // full mapping via SDL_GAMECONTROLLERCONFIG from control.txt;
+    // that env var alone is not reliable here (SDL 2.0.22+ CRC
+    // GUIDs beat the classic entry), so rebuild the mapping from
+    // the GUID the device actually reports, before opening it.
+    // Raw layout (SDL_GameControllerDB / ROCKNIX GO-Super cfg):
+    // dpup=8 dpdown=9 dpleft=10 dpright=11 back/select=12 start=13.
+    for (int i = 0; i < n; i++) {
+        const char* jname = SDL_JoystickNameForIndex(i);
+        if (!jname || strcmp(jname, "GO-Super Gamepad") != 0) continue;
+        SDL_JoystickGUID guid = SDL_JoystickGetDeviceGUID(i);
+        char guidStr[33] = { 0 };
+        char mapping[512];
+        SDL_JoystickGetGUIDString(guid, guidStr, sizeof(guidStr));
+        int written = snprintf(mapping, sizeof(mapping),
+            "%s,GO-Super Gamepad,platform:Linux,"
+            "a:b0,b:b1,x:b2,y:b3,leftshoulder:b4,rightshoulder:b5,"
+            "lefttrigger:b6,righttrigger:b7,dpup:b8,dpdown:b9,"
+            "dpleft:b10,dpright:b11,back:b12,start:b13,leftstick:b14,"
+            "rightstick:b15,guide:b16,leftx:a0,lefty:a1,rightx:a2,righty:a3,",
+            guidStr);
+        if (written > 0 && (size_t)written < sizeof(mapping)) {
+            int res = SDL_GameControllerAddMapping(mapping);
+            fprintf(stderr, "[PAD] GO-Super mapping guid=%s back=b12 start=b13 (%s)\n",
+                    guidStr, res >= 0 ? "ok" : SDL_GetError());
+        }
+        break;
+    }
     for (int i = 0; i < n; i++) {
         if (!SDL_IsGameController(i)) continue;
         g_pad = SDL_GameControllerOpen(i);
         if (g_pad) {
-            fprintf(stderr, "[PAD] controller: %s\n", SDL_GameControllerName(g_pad));
+            const char* pname = SDL_GameControllerName(g_pad);
+            g_padGoSuper = pname && strcmp(pname, "GO-Super Gamepad") == 0;
+            fprintf(stderr, "[PAD] controller: %s\n", pname ? pname : "?");
             return;
         }
     }
@@ -1555,8 +1588,11 @@ static void pad_open_first()
     // GUIDE, DPAD_UP/DOWN/LEFT/RIGHT == controller enum order).
     if (!g_joy && n > 0) {
         g_joy = SDL_JoystickOpen(0);
-        if (g_joy)
-            fprintf(stderr, "[PAD] joystick (fallback): %s\n", SDL_JoystickName(g_joy));
+        if (g_joy) {
+            const char* jname = SDL_JoystickName(g_joy);
+            g_padGoSuper = jname && strcmp(jname, "GO-Super Gamepad") == 0;
+            fprintf(stderr, "[PAD] joystick (fallback): %s\n", jname ? jname : "?");
+        }
     }
 }
 
@@ -1607,7 +1643,7 @@ static void pad_refresh()
         for (int i = 0; i < 15; i++)
             g_btn[i] = SDL_GameControllerGetButton(g_pad, (SDL_GameControllerButton)i) != 0;
         SDL_Joystick* joy = SDL_GameControllerGetJoystick(g_pad);
-        for (int i = 0; i < 16; i++)
+        for (int i = 0; i < (int)(sizeof(g_rawBtn) / sizeof(g_rawBtn[0])); i++)
             g_rawBtn[i] = joy && i < SDL_JoystickNumButtons(joy) && SDL_JoystickGetButton(joy, i) != 0;
     } else {
         auto jaxis = [&](int a) -> float {
@@ -1623,7 +1659,7 @@ static void pad_refresh()
         int nb = SDL_JoystickNumButtons(g_joy);
         for (int i = 0; i < 15; i++)
             g_btn[i] = i < nb && SDL_JoystickGetButton(g_joy, i) != 0;
-        for (int i = 0; i < 16; i++)
+        for (int i = 0; i < (int)(sizeof(g_rawBtn) / sizeof(g_rawBtn[0])); i++)
             g_rawBtn[i] = i < nb && SDL_JoystickGetButton(g_joy, i) != 0;
     }
     if (!g_trigCalDone && ++g_trigCalFrames > 120) g_trigCalDone = true;
@@ -1635,6 +1671,29 @@ static bool pad_released(int b) { return !g_btn[b] && g_btnPrev[b]; }
 static void pad_key_msg(UINT vk, bool down)
 {
     push_msg(down ? WM_KEYDOWN : WM_KEYUP, vk, MAKELPARAM(1, 0));
+}
+
+// Start/Select with device-scoped raw fallback: on the GO-Super
+// Gamepad the raw indices are back/select=b12, start=b13 (SDL DB
+// "GO-Super Gamepad" line). Raw indices must NEVER be guessed on
+// other pads: b8 there is D-pad Up, b9 is D-pad Down - guessing
+// either as Start made the D-pad open the exit dialog / launch
+// the hunt. The injected mapping above normally makes the enum
+// buttons work; the raw path only covers firmwares where SDL
+// still refuses the mapping.
+static bool pad_start_now()
+{
+    return g_btn[SDL_CONTROLLER_BUTTON_START] || g_btn[SDL_CONTROLLER_BUTTON_GUIDE] ||
+           (g_padGoSuper && g_rawBtn[13]);
+}
+static bool pad_start_prev()
+{
+    return g_btnPrev[SDL_CONTROLLER_BUTTON_START] || g_btnPrev[SDL_CONTROLLER_BUTTON_GUIDE] ||
+           (g_padGoSuper && g_rawBtnPrev[13]);
+}
+static bool pad_select_now()
+{
+    return g_btn[SDL_CONTROLLER_BUTTON_BACK] || (g_padGoSuper && g_rawBtn[12]);
 }
 
 static void poll_gamepad()
@@ -1656,14 +1715,7 @@ static void poll_gamepad()
     // closes the app gracefully (WM_QUIT through the message loop).
     {
         static bool quitLatched = false;
-        // Mapped buttons first; raw indices cover pads whose
-        // Start/Select are missing from SDL's controller mapping
-        // (evdev standard: 6 = Select/Back, 7 = Start).
-        // Start/Select candidates: mapped buttons plus raw evdev
-        // indices 8/13 (this pad's Start/Select are absent from
-        // SDL's controller mapping - confirmed via [PAD] raw logs).
-        bool chord = (g_btn[SDL_CONTROLLER_BUTTON_START] || g_btn[SDL_CONTROLLER_BUTTON_GUIDE] || g_rawBtn[8]) &&
-                     (g_btn[SDL_CONTROLLER_BUTTON_BACK] || g_rawBtn[13]);
+        bool chord = pad_start_now() && pad_select_now();
         if (chord && !quitLatched) {
             quitLatched = true;
             fprintf(stderr, "[PAD] quit chord (Start+Select)\n");
@@ -1695,14 +1747,15 @@ static void poll_gamepad()
             push_msg(WM_MOUSEMOVE, 0, make_mouse_lparam(g_virtX, g_virtY), g_virtX, g_virtY);
         }
         {
-            // Esc (exit dialog): Start (mapped or raw evdev 7).
-            bool escNow = g_btn[SDL_CONTROLLER_BUTTON_START] || g_btn[SDL_CONTROLLER_BUTTON_GUIDE] || g_rawBtn[8];
-            bool escPrev = g_btnPrev[SDL_CONTROLLER_BUTTON_START] || g_btnPrev[SDL_CONTROLLER_BUTTON_GUIDE] || g_rawBtnPrev[8];
+            // Esc (exit dialog): Start.
+            bool escNow = pad_start_now();
+            bool escPrev = pad_start_prev();
             if (escNow && !escPrev) { pad_key_msg(VK_ESCAPE, true); g_lastEscMs = now; }
             if (!escNow && escPrev) pad_key_msg(VK_ESCAPE, false);
-            // Tab (map): X button (mapped or raw index 2).
-            bool tabNow = g_btn[SDL_CONTROLLER_BUTTON_X] || g_rawBtn[2];
-            bool tabPrev = g_btnPrev[SDL_CONTROLLER_BUTTON_X] || g_rawBtnPrev[2];
+            // Tab (map): X button (raw fallback only without a
+            // mapped controller - raw orders are device-specific).
+            bool tabNow = g_btn[SDL_CONTROLLER_BUTTON_X] || (!g_pad && g_rawBtn[2]);
+            bool tabPrev = g_btnPrev[SDL_CONTROLLER_BUTTON_X] || (!g_pad && g_rawBtnPrev[2]);
             if (tabNow && !tabPrev) pad_key_msg(VK_TAB, true);
             if (!tabNow && tabPrev) pad_key_msg(VK_TAB, false);
         }
@@ -1751,9 +1804,9 @@ static void poll_gamepad()
                     (double)g_axLT, (double)g_axRT);
         }
     }
-    for (int i = 0; i < 16; i++)
+    for (int i = 0; i < (int)(sizeof(g_rawBtn) / sizeof(g_rawBtn[0])); i++)
         if (g_rawBtn[i] && !g_rawBtnPrev[i]) {
-            static bool loggedRaw[16] = { false };
+            static bool loggedRaw[20] = { false };
             if (!loggedRaw[i]) { loggedRaw[i] = true; fprintf(stderr, "[PAD] raw button %d pressed\n", i); }
         }
     memcpy(g_btnPrev, g_btn, sizeof(g_btn));
@@ -1781,11 +1834,11 @@ static void pad_fill_keyboard_state(BYTE* st)
         if (g_btn[SDL_CONTROLLER_BUTTON_Y]) setv(VK_SHIFT); // Y hold = sprint
         if (g_btn[SDL_CONTROLLER_BUTTON_LEFTSHOULDER] || (!g_pad && g_joy && g_rawBtn[4])) setv(VK_PRIOR);
         if (g_btn[SDL_CONTROLLER_BUTTON_RIGHTSHOULDER] || (!g_pad && g_joy && g_rawBtn[5])) setv(VK_NEXT);
-        if (g_btn[SDL_CONTROLLER_BUTTON_X] || g_rawBtn[2]) setv(VK_TAB); // X = map (poll echo)
+        if (g_btn[SDL_CONTROLLER_BUTTON_X] || (!g_pad && g_rawBtn[2])) setv(VK_TAB); // X = map (poll echo)
         if (g_axRT > 0.35f) setv(VK_LBUTTON); // R2 = fire
         if (g_axLT > 0.35f) setv(VK_RBUTTON); // L2 = draw/stow + aim
-        if (g_btn[SDL_CONTROLLER_BUTTON_START] || g_btn[SDL_CONTROLLER_BUTTON_GUIDE] || g_rawBtn[8]) setv(VK_ESCAPE);
-        if (g_btn[SDL_CONTROLLER_BUTTON_BACK] || g_rawBtn[6]) setv(VK_TAB);
+        if (pad_start_now()) setv(VK_ESCAPE);
+        if (pad_select_now()) setv(VK_TAB);
     } else {
         // Confirm = south button; in raw-joystick fallback some
         // pads report south/east swapped, so east also confirms
@@ -1794,8 +1847,8 @@ static void pad_fill_keyboard_state(BYTE* st)
                        (!g_pad && g_joy && g_btn[SDL_CONTROLLER_BUTTON_B]);
         if (confirm) setv(VK_LBUTTON);
         if (g_btn[SDL_CONTROLLER_BUTTON_B] || g_axLT > 0.35f) setv(VK_RBUTTON);
-        if (g_btn[SDL_CONTROLLER_BUTTON_START] || g_btn[SDL_CONTROLLER_BUTTON_GUIDE] || g_rawBtn[8] || g_btn[SDL_CONTROLLER_BUTTON_Y]) setv(VK_RETURN);
-        if (g_btn[SDL_CONTROLLER_BUTTON_BACK]) setv(VK_TAB);
+        if (pad_start_now() || g_btn[SDL_CONTROLLER_BUTTON_Y]) setv(VK_RETURN);
+        if (pad_select_now()) setv(VK_TAB);
         if (g_btn[SDL_CONTROLLER_BUTTON_LEFTSHOULDER] || (!g_pad && g_joy && g_rawBtn[4])) setv(VK_PRIOR);
         if (g_btn[SDL_CONTROLLER_BUTTON_RIGHTSHOULDER] || (!g_pad && g_joy && g_rawBtn[5])) setv(VK_NEXT);
         /* Directional navigation: the menu code jumps its cursor

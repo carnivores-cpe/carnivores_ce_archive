@@ -256,6 +256,16 @@ fi
 export SDL_AUDIODRIVER="${SDL_AUDIODRIVER:-pulse}"
 export LD_LIBRARY_PATH="$GAMEDIR/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 
+# --- gamepad: mapping SDL do GO-Super Gamepad (padrao PortMaster) ---
+# Os ports recebem o mapping do controle via SDL_GAMECONTROLLERCONFIG
+# (o control.txt do PortMaster gera isso de get_controls). Aqui o
+# alvo e fixo (R36H), entao exportamos a linha do GO-Super Gamepad:
+# back/select=b12, start=b13, guide=b16, dpad=b8..b11. Alguns
+# firmwares entregam um mapping SDL truncado (para no D-pad, sem
+# Start/Select); nesses casos o shim do jogo reconstroi o mapping
+# a partir da GUID real do aparelho antes de abrir o controle.
+export SDL_GAMECONTROLLERCONFIG="${SDL_GAMECONTROLLERCONFIG:-190000004b4800000011000000010000,GO-Super Gamepad,platform:Linux,a:b0,b:b1,x:b2,y:b3,leftshoulder:b4,rightshoulder:b5,lefttrigger:b6,righttrigger:b7,dpup:b8,dpdown:b9,dpleft:b10,dpright:b11,back:b12,start:b13,leftstick:b14,rightstick:b15,guide:b16,leftx:a0,lefty:a1,rightx:a2,righty:a3,}"
+
 # --- controles: nativos via SDL, dispensa o gptokeyb ---
 pkill -f gptokeyb 2>/dev/null || true
 pkill -x carnivores_gl 2>/dev/null || true
