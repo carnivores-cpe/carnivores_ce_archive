@@ -142,6 +142,10 @@ while [ -n "$queue" ]; do
         esac
         [ -n "${seen_lib[$soname]:-}" ] && continue
         seen_lib[$soname]=1
+        # Do NOT bundle libSDL2 itself: the device's own SDL2 build
+        # (tuned for its KMSDRM/Panfrost stack) must be used; the
+        # noble-built copy fails GBM/EGL window creation there.
+        # Its dependencies are still walked and bundled below.
         src="$SYSLIB/$soname"
         if [ ! -e "$src" ]; then
             # Some libs live in subdirs (e.g. pulseaudio/libpulsecommon-*.so)
@@ -151,7 +155,9 @@ while [ -n "$queue" ]; do
             echo "AVISO: dependencia $soname nao encontrada no sysroot"
             continue
         fi
-        cp -L "$src" "$OUT_DIR/lib/$soname" || true
+        if [ "$soname" != "libSDL2-2.0.so.0" ]; then
+            cp -L "$src" "$OUT_DIR/lib/$soname" || true
+        fi
         if [ -n "$READELF" ]; then
             deps="$($READELF -d "$src" 2>/dev/null | sed -n 's/.*(NEEDED).*\[\(.*\)\]/\1/p' | tr '\n' ' ')"
             next="$next $deps"
@@ -212,10 +218,24 @@ exec > >(tee -a "$LOGFILE") 2>&1
 echo "=================================================="
 echo "Carnivores 2 (port R36H) - $(date '+%Y-%m-%d %H:%M:%S')"
 echo "Pasta: $SCRIPT_DIR"
-echo "SDL_VIDEODRIVER=${SDL_VIDEODRIVER:-kmsdrm (padrao)}"
+echo "SDL_VIDEODRIVER=${SDL_VIDEODRIVER:-<sondagem automatica no shim>}"
+echo "WAYLAND_DISPLAY=${WAYLAND_DISPLAY:-} DISPLAY=${DISPLAY:-} XDG_SESSION_TYPE=${XDG_SESSION_TYPE:-}"
+echo "Usuario: $(id -un 2>/dev/null) /dev/dri: $(ls /dev/dri 2>/dev/null | tr '\n' ' ')"
 
-# --- ambiente de video/audio (KMSDRM + ES, sem X11/Wayland) ---
-export SDL_VIDEODRIVER="${SDL_VIDEODRIVER:-kmsdrm}"
+# --- ambiente de video/audio ---
+# Nao forcamos kmsdrm: o shim sonda wayland/x11/kmsdrm na subida e
+# usa o primeiro que conseguir criar janela (em sessoes com
+# compositor weston/X11 o kmsdrm direto falha por DRM ocupado).
+# So escolhemos aqui quando nao ha sessao grafica detectavel.
+if [ -z "${SDL_VIDEODRIVER:-}" ]; then
+    if [ -n "${WAYLAND_DISPLAY:-}" ]; then
+        export SDL_VIDEODRIVER=wayland
+    elif [ -n "${DISPLAY:-}" ]; then
+        export SDL_VIDEODRIVER=x11
+    else
+        export SDL_VIDEODRIVER=kmsdrm
+    fi
+fi
 export SDL_AUDIODRIVER="${SDL_AUDIODRIVER:-pulse}"
 export LD_LIBRARY_PATH="$SCRIPT_DIR/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 

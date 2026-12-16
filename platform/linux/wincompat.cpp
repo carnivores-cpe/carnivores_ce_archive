@@ -2863,9 +2863,61 @@ int main(int argc, char** argv)
 {
     __argc = argc;
     __argv = argv;
-    if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMECONTROLLER) != 0) {
-        fprintf(stderr, "SDL_Init failed: %s\n", SDL_GetError());
-        return 1;
+    /* Video driver selection: on handhelds the session may be a
+     * Wayland compositor (JELOS), X11 (ArkOS) or bare KMSDRM.
+     * Forcing kmsdrm fails window creation when a compositor
+     * already holds DRM master ("Can't window GBM/EGL surfaces").
+     * Probe candidates with a throwaway window and keep the first
+     * driver that can actually create one (respecting an explicit
+     * SDL_VIDEODRIVER from the environment/launcher). */
+    {
+        const char* envDrv = getenv("SDL_VIDEODRIVER");
+        const char* tries[4];
+        int nTries = 0;
+        if (envDrv && *envDrv) {
+            tries[nTries++] = nullptr; // placeholder replaced below
+            tries[0] = envDrv;
+        } else {
+            // Target devices are KMSDRM-only; try it first, then
+            // fall back to a compositor session if one exists.
+            tries[nTries++] = "kmsdrm";
+            tries[nTries++] = "wayland";
+            tries[nTries++] = "x11";
+            tries[nTries++] = nullptr;
+        }
+        bool videoOk = false;
+        for (int i = 0; i < nTries; i++) {
+            const char* drv = tries[i];
+            if (drv) SDL_setenv("SDL_VIDEODRIVER", drv, 1);
+            else unsetenv("SDL_VIDEODRIVER");
+            if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMECONTROLLER) != 0) {
+                fprintf(stderr, "[SHIM] video driver %s: init failed (%s)\n",
+                        drv ? drv : "<padrao>", SDL_GetError());
+                SDL_ClearError();
+                continue;
+            }
+            SDL_Window* probe = SDL_CreateWindow("carn-probe", SDL_WINDOWPOS_UNDEFINED,
+                                                 SDL_WINDOWPOS_UNDEFINED, 64, 64, SDL_WINDOW_HIDDEN);
+            if (probe) {
+                fprintf(stderr, "[SHIM] video driver ok: %s\n", drv ? drv : "<padrao>");
+                SDL_DestroyWindow(probe);
+                videoOk = true;
+                break;
+            }
+            fprintf(stderr, "[SHIM] video driver %s: window creation failed (%s)\n",
+                    drv ? drv : "<padrao>", SDL_GetError());
+            SDL_ClearError();
+            SDL_Quit();
+        }
+        if (!videoOk) {
+            // Last resort: default init and let the app report errors.
+            unsetenv("SDL_VIDEODRIVER");
+            if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMECONTROLLER) != 0) {
+                fprintf(stderr, "SDL_Init failed: %s\n", SDL_GetError());
+                return 1;
+            }
+            fprintf(stderr, "[SHIM] nenhum driver de video sondado passou; usando padrao do SDL\n");
+        }
     }
     pad_open_first();
     std::string cmd;
