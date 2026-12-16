@@ -162,6 +162,27 @@ done
 log "Libs empacotadas ($(ls "$OUT_DIR/lib" | wc -l) arquivos):"
 ls "$OUT_DIR/lib" | sed 's/^/    /'
 
+# Closure check: list DT_NEEDED of the binaries + bundled libs that
+# are neither in lib/ nor provided by the device system/GPU stack.
+if [ -n "$READELF" ]; then
+    missing=""
+    for f in "$OUT_DIR/carnivores_gl" "$OUT_DIR/CarnivoresMenu" "$OUT_DIR"/lib/*; do
+        [ -f "$f" ] || continue
+        for need in $($READELF -d "$f" 2>/dev/null | sed -n 's/.*(NEEDED).*\[\(.*\)\]/\1/p'); do
+            case "$need" in
+                libc.so.*|libm.so.*|libdl.so.*|libpthread.so.*|librt.so.*|ld-linux*.so*|libgcc_s.so.*|libstdc++.so.*|libdrm.so.*|libgbm.so.*|libEGL.so.*|libGLESv*.so.*) continue ;;
+            esac
+            [ -e "$OUT_DIR/lib/$need" ] || missing="$missing $need"
+        done
+    done
+    missing="$(echo $missing | tr ' ' '\n' | sort -u | grep -v '^$' | tr '\n' ' ')"
+    if [ -n "${missing// }" ]; then
+        log "Dependencias nao empacotadas (o aparelho precisa fornece-las):$missing"
+    else
+        log "Fechamento de dependencias OK"
+    fi
+fi
+
 log "Copiando HUNTDAT ($HUNTDAT_SRC)..."
 command -v rsync >/dev/null 2>&1 && RSYNC="rsync -aL" || RSYNC="cp -aL"
 if [ "$RSYNC" = "rsync -aL" ]; then

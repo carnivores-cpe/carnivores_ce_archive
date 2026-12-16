@@ -1265,6 +1265,32 @@ HWND CreateWindowExA(DWORD, LPCSTR lpClassName, LPCSTR lpWindowName,
     Uint32 flags = SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE;
     if (dwStyle & WS_VISIBLE) flags |= SDL_WINDOW_SHOWN;
     g_mainWindow = SDL_CreateWindow(title, x, y, w, h, flags);
+    if (!g_mainWindow) {
+        /* KMSDRM (handhelds) can reject centered and/or oversized
+         * windows (1024x768 logical on a 640x480 panel): retry
+         * uncentered and clamped to the display, then without the
+         * OpenGL flag (the launcher menu presents via surfaces
+         * and needs no GL window; the engine reports context
+         * failures separately if GL truly is unavailable). */
+        fprintf(stderr, "[SHIM] CreateWindow failed (%s); retrying uncentered/clamped\n", SDL_GetError());
+        SDL_ClearError();
+        int dw = w, dh = h;
+        SDL_DisplayMode dm;
+        if (SDL_GetCurrentDisplayMode(0, &dm) == 0 && dm.w > 0 && dm.h > 0) {
+            if (dw > dm.w) dw = dm.w;
+            if (dh > dm.h) dh = dm.h;
+        }
+        g_mainWindow = SDL_CreateWindow(title, SDL_WINDOWPOS_UNDEFINED, SDL_WINDOWPOS_UNDEFINED, dw, dh, flags);
+        if (!g_mainWindow) {
+            fprintf(stderr, "[SHIM] CreateWindow retry failed (%s); retrying without OpenGL\n", SDL_GetError());
+            SDL_ClearError();
+            g_mainWindow = SDL_CreateWindow(title, SDL_WINDOWPOS_UNDEFINED, SDL_WINDOWPOS_UNDEFINED, dw, dh, flags & ~SDL_WINDOW_OPENGL);
+        }
+        if (g_mainWindow)
+            fprintf(stderr, "[SHIM] CreateWindow fallback ok (%dx%d)\n", dw, dh);
+        else
+            fprintf(stderr, "[SHIM] CreateWindow failed again: %s\n", SDL_GetError());
+    }
     return g_mainWindow;
 }
 
