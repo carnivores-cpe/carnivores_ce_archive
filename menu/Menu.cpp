@@ -1503,6 +1503,14 @@ void DrawMenuRegistry()
 }
 
 
+// Persistent directional-navigation focus (index into the
+// candidate list built by MenuNavMove). Survives between frames
+// so the highlight never "gets lost" when the physical cursor
+// poll glitches; mouse movement re-adopts hover as focus.
+static int g_navFocusIdx = -1;
+static int32_t g_navFocusMenu = -1;
+static int g_navLastWarpX = -1, g_navLastWarpY = -1;
+
 static void MenuNavWarpTo(int cx, int cy)
 {
 	g_CursorPos.x = cx;
@@ -1511,6 +1519,8 @@ static void MenuNavWarpTo(int cx, int cy)
 	if (g_CursorPos.x > 799) g_CursorPos.x = 799;
 	if (g_CursorPos.y < 0) g_CursorPos.y = 0;
 	if (g_CursorPos.y > 599) g_CursorPos.y = 599;
+	g_navLastWarpX = g_CursorPos.x;
+	g_navLastWarpY = g_CursorPos.y;
 	POINT pt = { g_CursorPos.x, g_CursorPos.y };
 	ClientToScreen(hwndMain, &pt);
 	SetCursorPos(pt.x, pt.y);
@@ -1630,8 +1640,25 @@ static bool MenuNavMove(int dx, int dy)
 			addPt(358, 368 + 16 * i + 8);
 	}
 	if (!npts) return false;
-	// Directional pick from the current cursor position.
+	if (g_navFocusMenu != g_MenuState) { g_navFocusMenu = g_MenuState; g_navFocusIdx = -1; }
+	// Adopt mouse hover when the cursor was moved externally
+	// (not by our own warp): focus follows the pointer then.
+	if (g_CursorPos.x != g_navLastWarpX || g_CursorPos.y != g_navLastWarpY) {
+		int bi = -1, bd = 0x7fffffff;
+		for (int i = 0; i < npts; i++) {
+			int ddx = pts[i].x - g_CursorPos.x, ddy = pts[i].y - g_CursorPos.y;
+			int d2 = ddx * ddx + ddy * ddy;
+			if (d2 < bd) { bd = d2; bi = i; }
+		}
+		if (bi >= 0 && bd < 40 * 40) g_navFocusIdx = bi;
+	}
+	// Directional pick from the focused item (or the cursor when
+	// nothing is focused yet).
 	int curX = g_CursorPos.x, curY = g_CursorPos.y;
+	if (g_navFocusIdx >= 0 && g_navFocusIdx < npts) {
+		curX = pts[g_navFocusIdx].x;
+		curY = pts[g_navFocusIdx].y;
+	}
 	int best = -1, bestScore = 0x7fffffff;
 	for (int i = 0; i < npts; i++) {
 		int vx = pts[i].x - curX, vy = pts[i].y - curY;
@@ -1645,12 +1672,15 @@ static bool MenuNavMove(int dx, int dy)
 		if (score < bestScore) { bestScore = score; best = i; }
 	}
 	if (best < 0) return false;
+	g_navFocusIdx = best;
 	g_CursorPos.x = pts[best].x;
 	g_CursorPos.y = pts[best].y;
 	if (g_CursorPos.x < 0) g_CursorPos.x = 0;
 	if (g_CursorPos.x > 799) g_CursorPos.x = 799;
 	if (g_CursorPos.y < 0) g_CursorPos.y = 0;
 	if (g_CursorPos.y > 599) g_CursorPos.y = 599;
+	g_navLastWarpX = g_CursorPos.x;
+	g_navLastWarpY = g_CursorPos.y;
 	POINT pt = { g_CursorPos.x, g_CursorPos.y };
 	ClientToScreen(hwndMain, &pt);
 	SetCursorPos(pt.x, pt.y);
@@ -1721,7 +1751,18 @@ void MenuEventInput(int32_t menu)
 			} else if (rbEdge) {
 				if (MenuNavWarpToId(7)) g_KeyboardState[VK_LBUTTON] |= 128; // BACK button
 			}
-		} else if (dir >= 0) {
+		} else {
+			if (rbEdge) {
+				// B = back: statistics/credits return on any click;
+				// options has its BACK text at bottom-left.
+				if (menu == MENU_STATISTICS || menu == MENU_CREDITS) {
+					g_KeyboardState[VK_LBUTTON] |= 128;
+				} else if (menu == MENU_OPTIONS) {
+					MenuNavWarpTo(75, 565);
+					g_KeyboardState[VK_LBUTTON] |= 128;
+				}
+			}
+			if (dir >= 0) {
 			if ((dir == 2 || dir == 3) && (g_KeyboardState[VK_LBUTTON] & 128)) {
 				g_CursorPos.x += navDx[dir] * 12;
 				if (g_CursorPos.x < 0) g_CursorPos.x = 0;
@@ -1731,6 +1772,7 @@ void MenuEventInput(int32_t menu)
 				SetCursorPos(pt.x, pt.y);
 			} else if (MenuNavMove(navDx[dir], navDy[dir])) {
 				MenuSoundMove();
+			}
 			}
 		}
 	}

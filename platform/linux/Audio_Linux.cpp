@@ -402,10 +402,13 @@ void WINAPI SetAmbient(int length, short int* lpdata, int av)
     ALuint buf = get_buffer(lpdata, length);
     g_ambientData = lpdata;
     g_ambientLen = length;
-    g_ambientGain = 0.0f;
+    // Keep the current gain across bed switches (zone borders can
+    // flap the selection every frame; resetting to 0 each time
+    // made the ambience stutter as a sub-second loop). The ramp
+    // thread walks the gain toward the new target either way.
     g_ambientTargetGain = 0.488f * (av / 256.0f);
     p_alSourcei(g_ambientSource, AL_BUFFER, (ALint)buf);
-    p_alSourcef(g_ambientSource, AL_GAIN, 0.0f);
+    p_alSourcef(g_ambientSource, AL_GAIN, g_ambientGain); // keep level across switches (no restart dip)
     p_alSourcePlay(g_ambientSource);
     ensure_ramp_thread();
     fprintf(stderr, "[DIAG][AUDIO] ambient set len=%d av=%d targetGain=%.3f\n", length, av, (double)g_ambientTargetGain);

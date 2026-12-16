@@ -1798,6 +1798,29 @@ void ProcessPlayerMovement()
    }
    if (!KeyHeld(KeyMap.fkAim)) s_aimSuppress = FALSE;
 
+   {   // Shoulder weapon cycle (gamepad LB/RB -> VK_PRIOR/VK_NEXT):
+	   // retarget to the next/prev owned weapon; switches instantly
+	   // when drawn, without auto-raising when stowed.
+	   static BOOL prevPrior = FALSE, prevNext = FALSE;
+	   BOOL prNow = KeyHeld(VK_PRIOR), nxNow = KeyHeld(VK_NEXT);
+	   int cycDir = 0;
+	   if (prNow && !prevPrior) cycDir = -1;
+	   if (nxNow && !prevNext) cycDir = 1;
+	   prevPrior = prNow; prevNext = nxNow;
+	   if (cycDir && TotalW > 0) {
+		   int start = (CurrentWeapon >= 0 && CurrentWeapon < TotalW) ? CurrentWeapon : 0;
+		   int w = start;
+		   for (int tries = 0; tries < TotalW; tries++) {
+			   w = (w + cycDir + TotalW) % TotalW;
+			   if (ShotsLeft[w] > 0) break;
+		   }
+		   if (ShotsLeft[w] > 0 && w != CurrentWeapon) {
+			   TargetWeapon = w;
+			   if (Weapon.state) CurrentWeapon = w;
+		   }
+	   }
+   }
+
    if (BINMODE) {
 	   if (KeyboardState[VK_ADD     ] & 128) BinocularPower+=BinocularPower * TimeDt / 4000.f;
 	   if (KeyboardState[VK_SUBTRACT] & 128) BinocularPower-=BinocularPower * TimeDt / 4000.f;

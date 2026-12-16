@@ -1519,12 +1519,11 @@ static UINT vk_from_keysym(SDL_Keycode sym)
  *    (the menu navigates regions by direction), A = click,
  *    B = right click.
  *  - gameplay (ClipCursor/relative engaged): right stick and
- *    dpad look (virtual mouse deltas), left stick = WASD with
- *    Shift at full tilt, RT = fire, LT = show/aim (RMB keys),
- *    A = jump, B = crouch, X = call (Alt), Y = binoculars,
- *    LB/RB = cycle weapons, Start = Esc, Select = map.
- *    Dialog confirmations reuse Return ('Y' handler accepts it),
- *    'N' for cancel, and 'R' for restart only shortly after Esc. */
+ *    dpad L/R = look (virtual mouse deltas), left stick = WASD
+ *    with Shift at full tilt, RT = fire, LT = draw/stow + aim,
+ *    B = jump, D-pad Down = call, D-pad Up = binoculars,
+ *    Y hold = sprint, LB/RB = cycle weapons (VK_PRIOR/NEXT),
+ *    X = map, Start = Esc dialog (B confirms, Y restarts). */
 static SDL_GameController* g_pad = nullptr;
 static SDL_Joystick* g_joy = nullptr; // fallback when no controller mapping matches
 static float g_axLX = 0, g_axLY = 0, g_axRX = 0, g_axRY = 0, g_axLT = 0, g_axRT = 0;
@@ -1675,8 +1674,7 @@ static void poll_gamepad()
         float dy = pad_dead(g_axRY) * 1500.f * dt;
         if (g_btn[SDL_CONTROLLER_BUTTON_DPAD_LEFT]) dx -= 1100.f * dt;
         if (g_btn[SDL_CONTROLLER_BUTTON_DPAD_RIGHT]) dx += 1100.f * dt;
-        if (g_btn[SDL_CONTROLLER_BUTTON_DPAD_UP]) dy -= 1100.f * dt;
-        if (g_btn[SDL_CONTROLLER_BUTTON_DPAD_DOWN]) dy += 1100.f * dt;
+        // D-pad Up/Down are binoculars/call (polls), not look.
         if (dx != 0.f || dy != 0.f) {
             if (!g_virtInit) {
                 g_virtX = g_logW ? g_logW / 2 : 512;
@@ -1694,27 +1692,24 @@ static void poll_gamepad()
             push_msg(WM_MOUSEMOVE, 0, make_mouse_lparam(g_virtX, g_virtY), g_virtX, g_virtY);
         }
         {
-            // Esc (exit dialog) and Tab (map): mapped buttons or
-            // raw evdev indices 7/6 when the SDL mapping lacks them.
+            // Esc (exit dialog): Start (mapped or raw evdev 7).
             bool escNow = g_btn[SDL_CONTROLLER_BUTTON_START] || g_rawBtn[7];
             bool escPrev = g_btnPrev[SDL_CONTROLLER_BUTTON_START] || g_rawBtnPrev[7];
             if (escNow && !escPrev) { pad_key_msg(VK_ESCAPE, true); g_lastEscMs = now; }
             if (!escNow && escPrev) pad_key_msg(VK_ESCAPE, false);
-            bool tabNow = g_btn[SDL_CONTROLLER_BUTTON_BACK] || g_rawBtn[6];
-            bool tabPrev = g_btnPrev[SDL_CONTROLLER_BUTTON_BACK] || g_rawBtnPrev[6];
+            // Tab (map): X button (mapped or raw index 2).
+            bool tabNow = g_btn[SDL_CONTROLLER_BUTTON_X] || g_rawBtn[2];
+            bool tabPrev = g_btnPrev[SDL_CONTROLLER_BUTTON_X] || g_rawBtnPrev[2];
             if (tabNow && !tabPrev) pad_key_msg(VK_TAB, true);
             if (!tabNow && tabPrev) pad_key_msg(VK_TAB, false);
         }
-        if (pad_pressed(SDL_CONTROLLER_BUTTON_A)) pad_key_msg(VK_RETURN, true);
-        if (pad_released(SDL_CONTROLLER_BUTTON_A)) pad_key_msg(VK_RETURN, false);
-        if (pad_pressed(SDL_CONTROLLER_BUTTON_B)) pad_key_msg('N', true);
-        if (pad_released(SDL_CONTROLLER_BUTTON_B)) pad_key_msg('N', false);
+        // B (jump) also confirms the exit dialog (RETURN is gated
+        // by EXITMODE in the engine, harmless elsewhere). Y right
+        // after Esc restarts the hunt ('R' likewise gated).
+        if (pad_pressed(SDL_CONTROLLER_BUTTON_B)) pad_key_msg(VK_RETURN, true);
+        if (pad_released(SDL_CONTROLLER_BUTTON_B)) pad_key_msg(VK_RETURN, false);
         if (pad_pressed(SDL_CONTROLLER_BUTTON_Y) && now - g_lastEscMs < 10000) pad_key_msg('R', true);
         if (pad_released(SDL_CONTROLLER_BUTTON_Y)) pad_key_msg('R', false);
-        if (pad_pressed(SDL_CONTROLLER_BUTTON_RIGHTSHOULDER)) { g_weaponCycle = g_weaponCycle % 6 + 1; pad_key_msg((UINT)('0' + g_weaponCycle), true); }
-        if (pad_released(SDL_CONTROLLER_BUTTON_RIGHTSHOULDER)) pad_key_msg((UINT)('0' + g_weaponCycle), false);
-        if (pad_pressed(SDL_CONTROLLER_BUTTON_LEFTSHOULDER)) { g_weaponCycle = (g_weaponCycle + 4) % 6 + 1; pad_key_msg((UINT)('0' + g_weaponCycle), true); }
-        if (pad_released(SDL_CONTROLLER_BUTTON_LEFTSHOULDER)) pad_key_msg((UINT)('0' + g_weaponCycle), false);
     } else {
         /* Menu mode: sticks/dpad navigate discretely via arrow
          * VK polls (pad_fill_keyboard_state) and the menu warps
@@ -1774,12 +1769,15 @@ static void pad_fill_keyboard_state(BYTE* st)
         if (lx < -0.2f) setv('A');
         if (lx > 0.2f) setv('D');
         if (fabsf(g_axLX) > 0.92f || fabsf(g_axLY) > 0.92f) setv(VK_SHIFT);
-        if (g_btn[SDL_CONTROLLER_BUTTON_A]) setv(VK_SPACE);
-        if (g_btn[SDL_CONTROLLER_BUTTON_B]) setv(VK_CONTROL);
-        if (g_btn[SDL_CONTROLLER_BUTTON_X]) setv(VK_LMENU);
-        if (g_btn[SDL_CONTROLLER_BUTTON_Y]) setv('B');
-        if (g_axRT > 0.35f) setv(VK_LBUTTON);
-        if (g_axLT > 0.35f) setv(VK_RBUTTON);
+        if (g_btn[SDL_CONTROLLER_BUTTON_B]) setv(VK_SPACE); // B = jump
+        if (g_btn[SDL_CONTROLLER_BUTTON_DPAD_DOWN]) setv(VK_LMENU); // D-pad Down = call
+        if (g_btn[SDL_CONTROLLER_BUTTON_DPAD_UP]) setv('B'); // D-pad Up = binoculars
+        if (g_btn[SDL_CONTROLLER_BUTTON_Y]) setv(VK_SHIFT); // Y hold = sprint
+        if (g_btn[SDL_CONTROLLER_BUTTON_LEFTSHOULDER] || (!g_pad && g_joy && g_rawBtn[4])) setv(VK_PRIOR);
+        if (g_btn[SDL_CONTROLLER_BUTTON_RIGHTSHOULDER] || (!g_pad && g_joy && g_rawBtn[5])) setv(VK_NEXT);
+        if (g_btn[SDL_CONTROLLER_BUTTON_X] || g_rawBtn[2]) setv(VK_TAB); // X = map (poll echo)
+        if (g_axRT > 0.35f) setv(VK_LBUTTON); // R2 = fire
+        if (g_axLT > 0.35f) setv(VK_RBUTTON); // L2 = draw/stow + aim
         if (g_btn[SDL_CONTROLLER_BUTTON_START] || g_rawBtn[7]) setv(VK_ESCAPE);
         if (g_btn[SDL_CONTROLLER_BUTTON_BACK] || g_rawBtn[6]) setv(VK_TAB);
     } else {
