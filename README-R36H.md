@@ -46,12 +46,22 @@ SDL_VIDEODRIVER=kmsdrm ./CarnivoresMenu
 ```
 
 The packaged build (`./build-r36.sh` on the PC) produces a
-`dist-r36h/` folder ready to copy to the SD card, with bundled
-runtime libs (real files, no symlinks — SD cards don't support
-them) and a PortMaster-style **`Carnivores 2.sh`** launcher
-(logs to `log.txt`, sets up KMSDRM/audio env, performance
-governor, kills the `gptokeyb` translator since this port reads
-the gamepad natively via SDL).
+`dist-r36h/` folder in PortMaster layout — copy its **contents**
+into `roms/ports/` on the SD card:
+
+```
+roms/ports/Carnivores 2.sh   <- launcher (logs to carn2/log.txt,
+                                performance governor, kills the
+                                gptokeyb translator since this
+                                port reads the gamepad via SDL)
+roms/ports/carn2/            <- game: CarnivoresMenu, carnivores_gl,
+                                lib/ (bundled runtime libs, real
+                                files — no symlinks), HUNTDAT/,
+                                gamelist.xml + icon.png (from meta/)
+```
+
+The gamelist's `<path>../Carnivores 2.sh</path>` matches this
+layout, so the theme/frontend picks the port up directly.
 
 The launcher starts the game for you (HUNT button). If your SDL2
 build auto-selects KMSDRM when `DISPLAY`/`WAYLAND_DISPLAY` are

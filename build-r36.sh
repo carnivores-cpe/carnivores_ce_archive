@@ -11,10 +11,12 @@
 #   BUILD_DIR      build directory          (default build-arm64)
 #   OUT_DIR        package output directory (default dist-r36h)
 #
-# Result: dist-r36h/ with both executables, bundled SDL2/OpenAL libs
-# (real files, no symlinks - SD cards do not support them), the
-# HUNTDAT data and a "Carnivores 2.sh" PortMaster-style launcher.
-# Copy the whole folder to the console's SD card and run it there.
+# Result (PortMaster layout):
+#   dist-r36h/Carnivores 2.sh      launcher (ports/ root)
+#   dist-r36h/carn2/               game: executables, lib/, HUNTDAT,
+#                                  gamelist.xml + icon.png (from meta/)
+# Libs are real files (no symlinks - SD cards do not support them).
+# Copy the CONTENTS of dist-r36h/ into roms/ports/ on the SD card.
 set -euo pipefail
 
 cd "$(dirname "$0")"
@@ -120,8 +122,12 @@ fi
 # ---------------------------------------------------------------- package
 log "Montando pacote em $OUT_DIR ..."
 rm -rf "$OUT_DIR"
-mkdir -p "$OUT_DIR/lib"
-cp "$BUILD_DIR/carnivores_gl" "$BUILD_DIR/CarnivoresMenu" "$OUT_DIR/"
+# Layout (PortMaster style):
+#   dist-r36h/Carnivores 2.sh   <- launcher, at ports/ root
+#   dist-r36h/carn2/            <- game: binaries, lib/, HUNTDAT, meta
+GAME_DIR="$OUT_DIR/carn2"
+mkdir -p "$GAME_DIR/lib"
+cp "$BUILD_DIR/carnivores_gl" "$BUILD_DIR/CarnivoresMenu" "$GAME_DIR/"
 
 # Bundled runtime libs (used via LD_LIBRARY_PATH in the launcher).
 # SD cards (FAT32/exFAT) do NOT support symlinks, so libs are copied
@@ -156,7 +162,7 @@ while [ -n "$queue" ]; do
             continue
         fi
         if [ "$soname" != "libSDL2-2.0.so.0" ]; then
-            cp -L "$src" "$OUT_DIR/lib/$soname" || true
+            cp -L "$src" "$GAME_DIR/lib/$soname" || true
         fi
         if [ -n "$READELF" ]; then
             deps="$($READELF -d "$src" 2>/dev/null | sed -n 's/.*(NEEDED).*\[\(.*\)\]/\1/p' | tr '\n' ' ')"
@@ -165,20 +171,20 @@ while [ -n "$queue" ]; do
     done
     queue="$next"
 done
-log "Libs empacotadas ($(ls "$OUT_DIR/lib" | wc -l) arquivos):"
-ls "$OUT_DIR/lib" | sed 's/^/    /'
+log "Libs empacotadas ($(ls "$GAME_DIR/lib" | wc -l) arquivos):"
+ls "$GAME_DIR/lib" | sed 's/^/    /'
 
 # Closure check: list DT_NEEDED of the binaries + bundled libs that
 # are neither in lib/ nor provided by the device system/GPU stack.
 if [ -n "$READELF" ]; then
     missing=""
-    for f in "$OUT_DIR/carnivores_gl" "$OUT_DIR/CarnivoresMenu" "$OUT_DIR"/lib/*; do
+    for f in "$GAME_DIR/carnivores_gl" "$GAME_DIR/CarnivoresMenu" "$GAME_DIR"/lib/*; do
         [ -f "$f" ] || continue
         for need in $($READELF -d "$f" 2>/dev/null | sed -n 's/.*(NEEDED).*\[\(.*\)\]/\1/p'); do
             case "$need" in
                 libc.so.*|libm.so.*|libdl.so.*|libpthread.so.*|librt.so.*|ld-linux*.so*|libgcc_s.so.*|libstdc++.so.*|libdrm.so.*|libgbm.so.*|libEGL.so.*|libGLESv*.so.*) continue ;;
             esac
-            [ -e "$OUT_DIR/lib/$need" ] || missing="$missing $need"
+            [ -e "$GAME_DIR/lib/$need" ] || missing="$missing $need"
         done
     done
     missing="$(echo $missing | tr ' ' '\n' | sort -u | grep -v '^$' | tr '\n' ' ')"
@@ -192,10 +198,20 @@ fi
 log "Copiando HUNTDAT ($HUNTDAT_SRC)..."
 command -v rsync >/dev/null 2>&1 && RSYNC="rsync -aL" || RSYNC="cp -aL"
 if [ "$RSYNC" = "rsync -aL" ]; then
-    $RSYNC "$HUNTDAT_SRC/" "$OUT_DIR/HUNTDAT/"
+    $RSYNC "$HUNTDAT_SRC/" "$GAME_DIR/HUNTDAT/"
 else
-    mkdir -p "$OUT_DIR/HUNTDAT"
-    cp -aL "$HUNTDAT_SRC/." "$OUT_DIR/HUNTDAT/"
+    mkdir -p "$GAME_DIR/HUNTDAT"
+    cp -aL "$HUNTDAT_SRC/." "$GAME_DIR/HUNTDAT/"
+fi
+
+# Frontend metadata (gamelist points at ../Carnivores 2.sh, and the
+# icon lives next to the gamelist inside carn2/).
+if [ -d "$REPO/meta" ]; then
+    cp "$REPO/meta/gamelist.xml" "$GAME_DIR/" 2>/dev/null || true
+    cp "$REPO/meta/icon.png" "$GAME_DIR/" 2>/dev/null || true
+    log "meta/ copiado para carn2/ (gamelist.xml, icon.png)"
+else
+    log "AVISO: pasta meta/ nao encontrada (pacote sem gamelist/icon)"
 fi
 
 cat > "$OUT_DIR/Carnivores 2.sh" <<'EOF'
@@ -207,17 +223,18 @@ cat > "$OUT_DIR/Carnivores 2.sh" <<'EOF'
 # isso o gptokeyb e encerrado abaixo para nao traduzir botoes 2x.
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
-cd "$SCRIPT_DIR" || exit 1
-export GAMEDIR="$SCRIPT_DIR"
-export CONFDIR="$SCRIPT_DIR"
-export SAVEDIR="$SCRIPT_DIR"
+GAMEDIR="$SCRIPT_DIR/carn2"
+cd "$GAMEDIR" || exit 1
+export GAMEDIR="$GAMEDIR"
+export CONFDIR="$GAMEDIR"
+export SAVEDIR="$GAMEDIR"
 
 # --- log (padrao PortMaster: tudo em log.txt na pasta do jogo) ---
-LOGFILE="$SCRIPT_DIR/log.txt"
+LOGFILE="$GAMEDIR/log.txt"
 exec > >(tee -a "$LOGFILE") 2>&1
 echo "=================================================="
 echo "Carnivores 2 (port R36H) - $(date '+%Y-%m-%d %H:%M:%S')"
-echo "Pasta: $SCRIPT_DIR"
+echo "Pasta: $GAMEDIR"
 echo "SDL_VIDEODRIVER=${SDL_VIDEODRIVER:-<sondagem automatica no shim>}"
 echo "WAYLAND_DISPLAY=${WAYLAND_DISPLAY:-} DISPLAY=${DISPLAY:-} XDG_SESSION_TYPE=${XDG_SESSION_TYPE:-}"
 echo "Usuario: $(id -un 2>/dev/null) /dev/dri: $(ls /dev/dri 2>/dev/null | tr '\n' ' ')"
@@ -237,7 +254,7 @@ if [ -z "${SDL_VIDEODRIVER:-}" ]; then
     fi
 fi
 export SDL_AUDIODRIVER="${SDL_AUDIODRIVER:-pulse}"
-export LD_LIBRARY_PATH="$SCRIPT_DIR/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+export LD_LIBRARY_PATH="$GAMEDIR/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 
 # --- controles: nativos via SDL, dispensa o gptokeyb ---
 pkill -f gptokeyb 2>/dev/null || true
@@ -281,9 +298,12 @@ fi
 log "Pacote pronto:"
 du -sh "$OUT_DIR"
 ls -la "$OUT_DIR"
+echo "--- carn2/ ---"
+ls "$OUT_DIR/carn2"
 cat <<'EOF'
 
-Copie TODA a pasta dist-r36h/ para o cartao do console e rode:
+Copie o CONTEUDO de dist-r36h/ para roms/ports/ no cartao
+(fica: ports/Carnivores 2.sh + ports/carn2/...) e rode:
 
     "./Carnivores 2.sh"
 

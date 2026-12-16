@@ -1,0 +1,17 @@
+
+<?xml version="1.0"?>
+<gameList>
+    <game>
+        <path>../Carnivores 2.sh</path>
+        <name>Carnivores 2</name>
+        <desc>Hunt prehistoric dinosaurs in Carnivores 2, developed by Action Forms. Explore dangerous environments, track dinosaurs and become the ultimate hunter.</desc>
+        <image>./icon.png</image>
+        <developer>Action Forms</developer>
+        <publisher>WizardWorks</publisher>
+        <genre>Hunting</genre>
+        <release>1999-11-30</release>
+        <players>1</players>
+        <lang>en</lang>
+        <region>USA</region>
+    </game>
+</gameList>
