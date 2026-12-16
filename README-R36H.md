@@ -93,6 +93,8 @@ type, **B** for backspace.
 - The 1024×768 logical menu is scaled to fit the 640×480 panel;
   text is small but legible. Cursor coordinates round-trip
   through the same fit transform.
+- First launch skips profile registration: a profile named after
+  the Linux `$USER` is created automatically (handheld builds).
 - The in-game debug console (`~`) has no gamepad equivalent.
 - There is no analog sprint toggle: pushing the left stick to
   full tilt sprints (and releasing it walks), mirroring Shift.

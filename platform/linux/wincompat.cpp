@@ -1511,6 +1511,7 @@ static UINT vk_from_keysym(SDL_Keycode sym)
  *    Dialog confirmations reuse Return ('Y' handler accepts it),
  *    'N' for cancel, and 'R' for restart only shortly after Esc. */
 static SDL_GameController* g_pad = nullptr;
+static SDL_Joystick* g_joy = nullptr; // fallback when no controller mapping matches
 static float g_axLX = 0, g_axLY = 0, g_axRX = 0, g_axRY = 0, g_axLT = 0, g_axRT = 0;
 static bool g_btn[16] = { false };
 static bool g_btnPrev[16] = { false };
@@ -1531,10 +1532,18 @@ static void pad_open_first()
         if (!SDL_IsGameController(i)) continue;
         g_pad = SDL_GameControllerOpen(i);
         if (g_pad) {
-            if (getenv("CARN_DEBUG_INPUT"))
-                fprintf(stderr, "[PAD] controller: %s\n", SDL_GameControllerName(g_pad));
+            fprintf(stderr, "[PAD] controller: %s\n", SDL_GameControllerName(g_pad));
             return;
         }
+    }
+    // No mapped controller (handheld pads often lack one): fall
+    // back to the raw joystick with evdev-standard button order
+    // (SOUTH, EAST, WEST, NORTH, LB, RB, BACK, START, L3, R3,
+    // GUIDE, DPAD_UP/DOWN/LEFT/RIGHT == controller enum order).
+    if (!g_joy && n > 0) {
+        g_joy = SDL_JoystickOpen(0);
+        if (g_joy)
+            fprintf(stderr, "[PAD] joystick (fallback): %s\n", SDL_JoystickName(g_joy));
     }
 }
 
@@ -1563,22 +1572,40 @@ static float pad_trigger_norm(int v, int idx)
 
 static void pad_refresh()
 {
-    if (!g_pad) return;
-    auto axis = [](SDL_GameControllerAxis a) -> float {
-        float f = SDL_GameControllerGetAxis(g_pad, a) / 32768.f;
+    if (!g_pad && !g_joy) return;
+    auto clampf = [](float f) -> float {
         if (f < -1.f) f = -1.f;
         if (f > 1.f) f = 1.f;
         return f;
     };
-    g_axLX = axis(SDL_CONTROLLER_AXIS_LEFTX);
-    g_axLY = axis(SDL_CONTROLLER_AXIS_LEFTY);
-    g_axRX = axis(SDL_CONTROLLER_AXIS_RIGHTX);
-    g_axRY = axis(SDL_CONTROLLER_AXIS_RIGHTY);
-    g_axLT = pad_trigger_norm(SDL_GameControllerGetAxis(g_pad, SDL_CONTROLLER_AXIS_TRIGGERLEFT), 0);
-    g_axRT = pad_trigger_norm(SDL_GameControllerGetAxis(g_pad, SDL_CONTROLLER_AXIS_TRIGGERRIGHT), 1);
+    if (g_pad) {
+        auto axis = [&](SDL_GameControllerAxis a) -> float {
+            return clampf(SDL_GameControllerGetAxis(g_pad, a) / 32768.f);
+        };
+        g_axLX = axis(SDL_CONTROLLER_AXIS_LEFTX);
+        g_axLY = axis(SDL_CONTROLLER_AXIS_LEFTY);
+        g_axRX = axis(SDL_CONTROLLER_AXIS_RIGHTX);
+        g_axRY = axis(SDL_CONTROLLER_AXIS_RIGHTY);
+        g_axLT = pad_trigger_norm(SDL_GameControllerGetAxis(g_pad, SDL_CONTROLLER_AXIS_TRIGGERLEFT), 0);
+        g_axRT = pad_trigger_norm(SDL_GameControllerGetAxis(g_pad, SDL_CONTROLLER_AXIS_TRIGGERRIGHT), 1);
+        for (int i = 0; i < 15; i++)
+            g_btn[i] = SDL_GameControllerGetButton(g_pad, (SDL_GameControllerButton)i) != 0;
+    } else {
+        auto jaxis = [&](int a) -> float {
+            return clampf(SDL_JoystickGetAxis(g_joy, a) / 32768.f);
+        };
+        int nax = SDL_JoystickNumAxes(g_joy);
+        g_axLX = nax > 0 ? jaxis(0) : 0.f;
+        g_axLY = nax > 1 ? jaxis(1) : 0.f;
+        g_axRX = nax > 2 ? jaxis(2) : 0.f;
+        g_axRY = nax > 3 ? jaxis(3) : 0.f;
+        g_axLT = nax > 4 ? pad_trigger_norm(SDL_JoystickGetAxis(g_joy, 4), 0) : 0.f;
+        g_axRT = nax > 5 ? pad_trigger_norm(SDL_JoystickGetAxis(g_joy, 5), 1) : 0.f;
+        int nb = SDL_JoystickNumButtons(g_joy);
+        for (int i = 0; i < 15; i++)
+            g_btn[i] = i < nb && SDL_JoystickGetButton(g_joy, i) != 0;
+    }
     if (!g_trigCalDone && ++g_trigCalFrames > 120) g_trigCalDone = true;
-    for (int i = 0; i < 15; i++)
-        g_btn[i] = SDL_GameControllerGetButton(g_pad, (SDL_GameControllerButton)i) != 0;
 }
 
 static bool pad_pressed(int b) { return g_btn[b] && !g_btnPrev[b]; }
@@ -1651,11 +1678,11 @@ static void pad_keyboard()
 
 static void poll_gamepad()
 {
-    if (!g_pad) {
+    if (!g_pad && !g_joy) {
         static Uint32 lastTry = 0;
         Uint32 now0 = SDL_GetTicks();
         if (now0 - lastTry > 2000) { lastTry = now0; pad_open_first(); }
-        if (!g_pad) return;
+        if (!g_pad && !g_joy) return;
     }
     pad_refresh();
     Uint32 now = SDL_GetTicks();
@@ -1736,8 +1763,11 @@ static void poll_gamepad()
 
 static void pad_fill_keyboard_state(BYTE* st)
 {
-    if (!g_pad) return;
-    pad_refresh();
+    if (!g_pad && !g_joy) return;
+    /* Also drive cursor/edge processing from here: the launcher
+     * menu polls GetKeyboardState every frame but may not pump
+     * the message queue as often. */
+    poll_gamepad();
     auto setv = [&](int vk) { if (vk >= 0 && vk < 256) st[vk] |= 0x80; };
     if (g_relMouse) {
         float lx = pad_dead(g_axLX), ly = pad_dead(g_axLY);
@@ -1782,6 +1812,18 @@ static void pump_sdl_events()
             if (g_pad && ev.cdevice.which == SDL_JoystickInstanceID(SDL_GameControllerGetJoystick(g_pad))) {
                 SDL_GameControllerClose(g_pad);
                 g_pad = nullptr;
+                memset(g_btn, 0, sizeof(g_btn));
+                memset(g_btnPrev, 0, sizeof(g_btnPrev));
+                g_axLX = g_axLY = g_axRX = g_axRY = g_axLT = g_axRT = 0;
+            }
+            break;
+        case SDL_JOYDEVICEADDED:
+            if (!g_pad && !g_joy) pad_open_first();
+            break;
+        case SDL_JOYDEVICEREMOVED:
+            if (g_joy && !g_pad && ev.jdevice.which == SDL_JoystickInstanceID(g_joy)) {
+                SDL_JoystickClose(g_joy);
+                g_joy = nullptr;
                 memset(g_btn, 0, sizeof(g_btn));
                 memset(g_btnPrev, 0, sizeof(g_btnPrev));
                 g_axLX = g_axLY = g_axRX = g_axRY = g_axLT = g_axRT = 0;

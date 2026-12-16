@@ -8,6 +8,7 @@
 
 #include "Hunt.h"
 #include <cmath>
+#include <cstdlib>
 
 #include <iostream>
 #include <iomanip>
@@ -835,6 +836,31 @@ void MenuEventStart(int32_t menu_state)
 
 			g_Profiles[i].m_Name = tname;
 		}
+#ifdef CARN_GLES
+		// Handheld (no keyboard): if no profile exists yet, create
+		// one named after the Linux user and go straight to the
+		// main menu, skipping the registration + waiver screens.
+		{
+			bool anyProfile = false;
+			for (auto i = 0U; i < 8U; i++)
+				if (!g_Profiles[i].m_Name.empty()) { anyProfile = true; break; }
+			if (!anyProfile) {
+				const char* user = getenv("USER");
+				std::string pname = (user && *user) ? user : "PLAYER";
+				std::string clean;
+				for (char ch : pname)
+					if (ch >= 33 && ch <= 126) clean += ch;
+				if (clean.empty()) clean = "PLAYER";
+				if (clean.size() > 24) clean.resize(24);
+				g_ProfileIndex = 0;
+				g_UserProfile.New(clean);
+				g_Options.Default();
+				TrophySave(g_UserProfile);
+				TrophyLoad(g_UserProfile, 0);
+				ChangeMenuState(MENU_MAIN);
+			}
+		}
+#endif
 	} break;
 	case MENU_OPTIONS: {
 		g_WaitKey = -1;
