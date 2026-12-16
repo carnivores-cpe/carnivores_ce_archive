@@ -1432,6 +1432,10 @@ HWND GetActiveWindow(void)
         /* Fullscreen single-window apps (handheld KMSDRM) may not
          * report focus flags; the fullscreen window owns input. */
         else if (flags & (SDL_WINDOW_FULLSCREEN | SDL_WINDOW_FULLSCREEN_DESKTOP)) result = g_mainWindow;
+        /* These are single-window apps: if we have a window at all,
+         * treat it as active (menu input gating depends on it,
+         * and some drivers never report focus flags). */
+        else result = g_mainWindow;
     }
     return result;
 }
@@ -1751,6 +1755,24 @@ static void poll_gamepad()
             push_msg(WM_RBUTTONDOWN, MK_RBUTTON, make_mouse_lparam(g_virtX, g_virtY), g_virtX, g_virtY);
         if (pad_released(SDL_CONTROLLER_BUTTON_B))
             push_msg(WM_RBUTTONUP, 0, make_mouse_lparam(g_virtX, g_virtY), g_virtX, g_virtY);
+    }
+    // One-time diagnostics: which physical buttons/axes arrive
+    // (helps map pads whose indices differ from the SDL standard).
+    {
+        static bool loggedBtn[15] = { false };
+        for (int i = 0; i < 15; i++)
+            if (g_btn[i] && !g_btnPrev[i] && !loggedBtn[i]) {
+                loggedBtn[i] = true;
+                fprintf(stderr, "[PAD] button %d pressed\n", i);
+            }
+        static bool loggedAx = false;
+        if (!loggedAx && (fabsf(g_axLX) > 0.5f || fabsf(g_axLY) > 0.5f ||
+                          fabsf(g_axRX) > 0.5f || fabsf(g_axRY) > 0.5f)) {
+            loggedAx = true;
+            fprintf(stderr, "[PAD] axes LX=%.2f LY=%.2f RX=%.2f RY=%.2f LT=%.2f RT=%.2f\n",
+                    (double)g_axLX, (double)g_axLY, (double)g_axRX, (double)g_axRY,
+                    (double)g_axLT, (double)g_axRT);
+        }
     }
     memcpy(g_btnPrev, g_btn, sizeof(g_btn));
 }

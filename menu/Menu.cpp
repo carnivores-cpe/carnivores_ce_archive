@@ -9,6 +9,7 @@
 #include "Hunt.h"
 #include <cmath>
 #include <cstdlib>
+#include <cctype>
 
 #include <iostream>
 #include <iomanip>
@@ -837,28 +838,40 @@ void MenuEventStart(int32_t menu_state)
 			g_Profiles[i].m_Name = tname;
 		}
 #ifdef CARN_GLES
-		// Handheld (no keyboard): if no profile exists yet, create
-		// one named after the Linux user and go straight to the
-		// main menu, skipping the registration + waiver screens.
+		// Handheld (no keyboard): never show the profile screen.
+		// Always load the profile named after the Linux user
+		// (creating it in the first empty slot if needed) and go
+		// straight to the main menu.
 		{
-			bool anyProfile = false;
-			for (auto i = 0U; i < 8U; i++)
-				if (!g_Profiles[i].m_Name.empty()) { anyProfile = true; break; }
-			if (!anyProfile) {
-				const char* user = getenv("USER");
-				std::string pname = (user && *user) ? user : "PLAYER";
-				std::string clean;
-				for (char ch : pname)
-					if (ch >= 33 && ch <= 126) clean += ch;
-				if (clean.empty()) clean = "PLAYER";
-				if (clean.size() > 24) clean.resize(24);
-				g_ProfileIndex = 0;
+			const char* user = getenv("USER");
+			std::string pname = (user && *user) ? user : "PLAYER";
+			std::string clean;
+			for (char ch : pname)
+				if (ch >= 33 && ch <= 126) clean += ch;
+			if (clean.empty()) clean = "PLAYER";
+			if (clean.size() > 24) clean.resize(24);
+			auto ieq = [](const std::string& a, const std::string& b) {
+				if (a.size() != b.size()) return false;
+				for (size_t k = 0; k < a.size(); k++)
+					if (tolower((unsigned char)a[k]) != tolower((unsigned char)b[k])) return false;
+				return true;
+			};
+			int slot = -1, emptySlot = -1;
+			for (auto i = 0U; i < 8U; i++) {
+				if (g_Profiles[i].m_Name.empty()) { if (emptySlot < 0) emptySlot = (int)i; continue; }
+				if (slot < 0 && ieq(g_Profiles[i].m_Name, clean)) slot = (int)i;
+			}
+			if (slot < 0 && emptySlot >= 0) {
+				slot = emptySlot;
+				g_ProfileIndex = slot;
 				g_UserProfile.New(clean);
 				g_Options.Default();
 				TrophySave(g_UserProfile);
-				TrophyLoad(g_UserProfile, 0);
-				ChangeMenuState(MENU_MAIN);
 			}
+			if (slot < 0) slot = 0; // all slots full, no USER-named one: use first
+			g_ProfileIndex = slot;
+			TrophyLoad(g_UserProfile, slot);
+			ChangeMenuState(MENU_MAIN);
 		}
 #endif
 	} break;
