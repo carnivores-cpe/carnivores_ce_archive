@@ -1698,6 +1698,19 @@ static void poll_gamepad()
     g_lastPadMs = now;
     const bool gameplay = g_relMouse;
 
+    // PortMaster-standard quit chord: Start+Select together
+    // closes the app gracefully (WM_QUIT through the message loop).
+    {
+        static bool quitLatched = false;
+        bool chord = g_btn[SDL_CONTROLLER_BUTTON_START] && g_btn[SDL_CONTROLLER_BUTTON_BACK];
+        if (chord && !quitLatched) {
+            quitLatched = true;
+            fprintf(stderr, "[PAD] quit chord (Start+Select)\n");
+            push_msg(WM_QUIT, 0, 0);
+        }
+        if (!chord) quitLatched = false;
+    }
+
     if (!gameplay && pad_pressed(SDL_CONTROLLER_BUTTON_X)) g_kbActive = !g_kbActive;
 
     if (g_kbActive && !gameplay) {
@@ -1801,7 +1814,12 @@ static void pad_fill_keyboard_state(BYTE* st)
         if (g_btn[SDL_CONTROLLER_BUTTON_START]) setv(VK_ESCAPE);
         if (g_btn[SDL_CONTROLLER_BUTTON_BACK]) setv(VK_TAB);
     } else {
-        if (g_btn[SDL_CONTROLLER_BUTTON_A] || g_axRT > 0.35f) setv(VK_LBUTTON);
+        // Confirm = south button; in raw-joystick fallback some
+        // pads report south/east swapped, so east also confirms
+        // there (right-click stays on LT in that mode).
+        bool confirm = g_btn[SDL_CONTROLLER_BUTTON_A] || g_axRT > 0.35f ||
+                       (!g_pad && g_joy && g_btn[SDL_CONTROLLER_BUTTON_B]);
+        if (confirm) setv(VK_LBUTTON);
         if (g_btn[SDL_CONTROLLER_BUTTON_B] || g_axLT > 0.35f) setv(VK_RBUTTON);
         if (g_btn[SDL_CONTROLLER_BUTTON_START] || g_btn[SDL_CONTROLLER_BUTTON_Y]) setv(VK_RETURN);
         if (g_btn[SDL_CONTROLLER_BUTTON_BACK]) setv(VK_TAB);

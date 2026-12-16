@@ -116,9 +116,12 @@ bool IsPointInRect(POINT& p, RECT& rc)
 
 void WaitForMouseRelease()
 {
-	while (GetAsyncKeyState(VK_RBUTTON) & 0x80000000);
-	while (GetAsyncKeyState(VK_MBUTTON) & 0x80000000);
-	while (GetAsyncKeyState(VK_LBUTTON) & 0x80000000);
+	// Bounded wait: a missed release edge (some gamepad drivers)
+	// must never freeze the menu forever - 2s cap, then continue.
+	auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(2000);
+	while ((GetAsyncKeyState(VK_RBUTTON) & 0x80000000) && std::chrono::steady_clock::now() < deadline);
+	while ((GetAsyncKeyState(VK_MBUTTON) & 0x80000000) && std::chrono::steady_clock::now() < deadline);
+	while ((GetAsyncKeyState(VK_LBUTTON) & 0x80000000) && std::chrono::steady_clock::now() < deadline);
 }
 
 
