@@ -64,15 +64,21 @@ static int g_vpX = 0, g_vpY = 0, g_vpW = 0, g_vpH = 0;
  * (the launcher menu, logical 1024x768): on a smaller panel
  * (handheld 640x480) the menu DIB is scaled to fit with bars,
  * and cursor coordinates must round-trip through the same fit. */
+/* Logical client size the window was created with (menu 800x600,
+ * engine 1024x768): the fit transform must use it as the base,
+ * not a hardcoded 1024x768, or menu cursor warps land scaled
+ * wrong (x1.28) on small panels and hit-testing misses. */
+static int g_createW = 1024, g_createH = 768;
+
 static void menu_fit_rect(int& ox, int& oy, float& s)
 {
-    int w = 1024, h = 768;
+    int w = g_createW, h = g_createH;
     if (g_mainWindow) SDL_GetWindowSize(g_mainWindow, &w, &h);
-    float sx = w / 1024.f, sy = h / 768.f;
+    float sx = w / (float)g_createW, sy = h / (float)g_createH;
     s = sx < sy ? sx : sy;
     if (s <= 0.f) s = 1.f;
-    ox = (w - (int)(1024 * s)) / 2;
-    oy = (h - (int)(768 * s)) / 2;
+    ox = (w - (int)(g_createW * s)) / 2;
+    oy = (h - (int)(g_createH * s)) / 2;
 }
 
 static void phys_to_logical(int& x, int& y)
@@ -85,8 +91,8 @@ static void phys_to_logical(int& x, int& y)
         y = (int)((y - oy) / s);
         if (x < 0) x = 0;
         if (y < 0) y = 0;
-        if (x > 1023) x = 1023;
-        if (y > 767) y = 767;
+        if (x > g_createW - 1) x = g_createW - 1;
+        if (y > g_createH - 1) y = g_createH - 1;
         return;
     }
     if (g_vpW <= 0) return;
@@ -1262,6 +1268,8 @@ HWND CreateWindowExA(DWORD, LPCSTR lpClassName, LPCSTR lpWindowName,
     int y = (Y == CW_USEDEFAULT) ? SDL_WINDOWPOS_CENTERED : Y;
     int w = nWidth > 0 ? nWidth : 1024;
     int h = nHeight > 0 ? nHeight : 768;
+    g_createW = w;
+    g_createH = h;
     Uint32 flags = SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE;
     if (dwStyle & WS_VISIBLE) flags |= SDL_WINDOW_SHOWN;
     g_mainWindow = SDL_CreateWindow(title, x, y, w, h, flags);
@@ -1784,6 +1792,8 @@ static void pad_fill_keyboard_state(BYTE* st)
         if (g_btn[SDL_CONTROLLER_BUTTON_B] || g_axLT > 0.35f) setv(VK_RBUTTON);
         if (g_btn[SDL_CONTROLLER_BUTTON_START] || g_rawBtn[7] || g_btn[SDL_CONTROLLER_BUTTON_Y]) setv(VK_RETURN);
         if (g_btn[SDL_CONTROLLER_BUTTON_BACK]) setv(VK_TAB);
+        if (g_btn[SDL_CONTROLLER_BUTTON_LEFTSHOULDER] || (!g_pad && g_joy && g_rawBtn[4])) setv(VK_PRIOR);
+        if (g_btn[SDL_CONTROLLER_BUTTON_RIGHTSHOULDER] || (!g_pad && g_joy && g_rawBtn[5])) setv(VK_NEXT);
         /* Directional navigation: the menu code jumps its cursor
          * between regions on arrow edges (see MenuNavMove). */
         if (g_btn[SDL_CONTROLLER_BUTTON_DPAD_UP] || g_axLY < -0.55f) setv(VK_UP);

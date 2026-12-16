@@ -811,6 +811,10 @@ Menu screen initialization event
 NOTE: This only gets called on the first tick that the menu exists, it can be used to
 initialize variables and reset various things.
 */
+// Focused section on the hunt screen for gamepad navigation
+// (0=Locations 1=Dinosaurs 2=Weapons 3=Equipment), L1/R1 cycle.
+static int g_huntNavSection = 0;
+
 void MenuEventStart(int32_t menu_state)
 {
 	g_MenuItem.ResetElementSet();
@@ -890,6 +894,7 @@ void MenuEventStart(int32_t menu_state)
 		Hunt License Menu */
 	case MENU_HUNT:
 	{
+		g_huntNavSection = 0;
 		g_HuntInfo.first = -1;
 		g_HuntInfo.second = 0;
 
@@ -1418,6 +1423,25 @@ void DrawMenuHunt()
 		//DrawTextShadow(MenuHunt[3].Rect.left + 4, MenuHunt[3].Rect.top + (16 * i), MenuHunt[3].Item[ii].first, c);
 		DrawTextShadow(MenuHunt[3].Rect.left + 4, MenuHunt[3].Rect.top + (16 * i), g_UtilInfo[ii].m_Name, c);
 	}
+
+	// Gamepad navigation chrome: focused-section underline,
+	// L1/R1 section hints and the bottom control hints.
+	{
+		MenuSet& fms = MenuHunt[g_huntNavSection];
+		int fx0 = fms.Rect.left - 3, fx1 = fms.Rect.right + 3;
+		int fy = fms.Rect.top - 9;
+		for (int x = fx0; x <= fx1; x++) {
+			if (x < 0 || x >= 800 || fy < 0 || fy + 1 >= 600) continue;
+			*((uint16_t*)lpVideoBuf + fy * 800 + x) = HIRGB(255, 220, 120);
+			*((uint16_t*)lpVideoBuf + (fy + 1) * 800 + x) = HIRGB(255, 220, 120);
+		}
+		DrawTextShadow(10, 300, "[ L1 ]", 0xB0B070);
+		DrawTextShadow(752, 300, "[ R1 ]", 0xB0B070);
+		InterfaceSetFont(fnt_Midd);
+		const char* hint = "B BACK        NAVIGATE        A SELECT        START HUNT";
+		DrawTextShadow(400 - GetTextW(hdcCMain, hint) / 2, 566, hint, 0xB0B070);
+		InterfaceSetFont(fnt_Small);
+	}
 }
 
 
@@ -1478,6 +1502,74 @@ void DrawMenuRegistry()
 	}
 }
 
+
+static void MenuNavWarpTo(int cx, int cy)
+{
+	g_CursorPos.x = cx;
+	g_CursorPos.y = cy;
+	if (g_CursorPos.x < 0) g_CursorPos.x = 0;
+	if (g_CursorPos.x > 799) g_CursorPos.x = 799;
+	if (g_CursorPos.y < 0) g_CursorPos.y = 0;
+	if (g_CursorPos.y > 599) g_CursorPos.y = 599;
+	POINT pt = { g_CursorPos.x, g_CursorPos.y };
+	ClientToScreen(hwndMain, &pt);
+	SetCursorPos(pt.x, pt.y);
+}
+
+static bool MenuNavWarpToId(uint8_t wantId)
+{
+	int mnx = 400, mxx = -1, mny = 300, mxy = -1;
+	for (int y = 0; y < 300; y++)
+		for (int x = 0; x < 400; x++) {
+			if (g_MenuItem.m_Image_Map[x + y * 400] != wantId) continue;
+			if (x < mnx) mnx = x;
+			if (x > mxx) mxx = x;
+			if (y < mny) mny = y;
+			if (y > mxy) mxy = y;
+		}
+	if (mxx < 0) return false;
+	MenuNavWarpTo(mnx + mxx + 1, mny + mxy + 1);
+	return true;
+}
+
+static int MenuHuntSectionRows(int sec)
+{
+	if (sec == 0) return (int)min(g_AreaInfo.size(), (size_t)10);
+	return (int)MenuHunt[sec].Item.size();
+}
+
+static void MenuNavHuntSection()
+{
+	int sec = g_huntNavSection;
+	int rows = MenuHuntSectionRows(sec);
+	if (!rows) return;
+	int idx = 0;
+	if (sec == 0) {
+		idx = MenuHunt[0].Selected >= 0 ? MenuHunt[0].Selected : 0;
+	} else {
+		for (size_t i = 0; i < MenuHunt[sec].Item.size(); i++)
+			if (MenuHunt[sec].Item[i].second) { idx = (int)i; break; }
+	}
+	if (idx < 0 || idx >= rows) idx = 0;
+	MenuSet& ms = MenuHunt[sec];
+	MenuNavWarpTo((ms.Rect.left + ms.Rect.right) / 2, ms.Rect.top + 16 * idx + 8);
+}
+
+static bool MenuNavHuntRow(int delta)
+{
+	int sec = g_huntNavSection;
+	MenuSet& ms = MenuHunt[sec];
+	int rows = MenuHuntSectionRows(sec);
+	if (!rows) return false;
+	int cur = (g_CursorPos.y - ms.Rect.top) / 16;
+	if (cur < 0) cur = 0;
+	if (cur >= rows) cur = rows - 1;
+	int nxt = cur + delta;
+	if (nxt < 0) nxt = rows - 1;
+	if (nxt >= rows) nxt = 0;
+	MenuNavWarpTo((ms.Rect.left + ms.Rect.right) / 2, ms.Rect.top + 16 * nxt + 8);
+	return true;
+}
 
 /*
 Directional menu navigation (gamepad d-pad/stick or arrow keys):
@@ -1576,25 +1668,60 @@ void MenuEventInput(int32_t menu)
 	// Directional navigation (d-pad/stick/arrows): jump the
 	// cursor to the neighbouring menu region. Holding confirm
 	// + Left/Right scrubs option sliders instead of jumping.
+	// Hunt screen: L1/R1 (VK_PRIOR/VK_NEXT) switch sections
+	// (Locations/Dinosaurs/Weapons/Equipment) and Up/Down walks
+	// rows inside the focused section; Return launches (HUNT
+	// button), right button goes Back.
 	{
-		static bool prevKey[4] = { false, false, false, false };
+		static bool prevKey[6] = { false, false, false, false, false, false };
+		static bool prevReturn = false, prevRBtn = false;
 		static int heldDir = -1;
 		static int64_t lastNavMs = 0;
-		const int vkTab[4] = { VK_UP, VK_DOWN, VK_LEFT, VK_RIGHT };
+		const int vkTab[6] = { VK_UP, VK_DOWN, VK_LEFT, VK_RIGHT, VK_PRIOR, VK_NEXT };
 		const int navDx[4] = { 0, 0, -1, 1 };
 		const int navDy[4] = { -1, 1, 0, 0 };
 		int64_t now = Timer::GetTime();
 		int dir = -1;
-		for (int i = 0; i < 4; i++) {
+		bool secPrev = false, secNext = false;
+		for (int i = 0; i < 6; i++) {
 			bool down = (g_KeyboardState[vkTab[i]] & 128) != 0;
-			if (down && !prevKey[i]) dir = i;
-			else if (down && heldDir == i && now - lastNavMs > 170) dir = i;
+			if (i < 4) {
+				if (down && !prevKey[i]) dir = i;
+				else if (down && heldDir == i && now - lastNavMs > 170) dir = i;
+				if (!down && heldDir == i) heldDir = -1;
+			} else if (i == 4) secPrev = down && !prevKey[i];
+			else secNext = down && !prevKey[i];
 			prevKey[i] = down;
-			if (!down && heldDir == i) heldDir = -1;
 		}
-		if (dir >= 0) {
-			heldDir = dir;
-			lastNavMs = now;
+		bool retNow = (g_KeyboardState[VK_RETURN] & 128) != 0;
+		bool retEdge = retNow && !prevReturn;
+		prevReturn = retNow;
+		bool rbNow = (g_KeyboardState[VK_RBUTTON] & 128) != 0;
+		bool rbEdge = rbNow && !prevRBtn;
+		prevRBtn = rbNow;
+		if (dir >= 0) { heldDir = dir; lastNavMs = now; }
+
+		if (menu == MENU_HUNT && (secPrev || secNext || dir >= 0 || retEdge || rbEdge)) {
+			if (secPrev) {
+				g_huntNavSection = (g_huntNavSection + 3) % 4;
+				MenuNavHuntSection();
+				MenuSoundMove();
+			} else if (secNext) {
+				g_huntNavSection = (g_huntNavSection + 1) % 4;
+				MenuNavHuntSection();
+				MenuSoundMove();
+			} else if (dir == 0) {
+				if (MenuNavHuntRow(-1)) MenuSoundMove();
+			} else if (dir == 1) {
+				if (MenuNavHuntRow(1)) MenuSoundMove();
+			} else if (dir == 2 || dir == 3) {
+				if (MenuNavMove(navDx[dir], 0)) MenuSoundMove();
+			} else if (retEdge) {
+				if (MenuNavWarpToId(8)) g_KeyboardState[VK_LBUTTON] |= 128; // HUNT button
+			} else if (rbEdge) {
+				if (MenuNavWarpToId(7)) g_KeyboardState[VK_LBUTTON] |= 128; // BACK button
+			}
+		} else if (dir >= 0) {
 			if ((dir == 2 || dir == 3) && (g_KeyboardState[VK_LBUTTON] & 128)) {
 				g_CursorPos.x += navDx[dir] * 12;
 				if (g_CursorPos.x < 0) g_CursorPos.x = 0;
