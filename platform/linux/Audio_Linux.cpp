@@ -496,7 +496,6 @@ void WINAPI AddVoice3dv(int length, short int* lpdata, float cx, float cy, float
     }
     p_alSourcei(src, AL_BUFFER, (ALint)buf);
     p_alSourcef(src, AL_GAIN, gain);
-    p_alSourcef(src, AL_PITCH, 1.0f);
     p_alSourcePlay(src);
     {
         static int dbgStateLeft = -1;

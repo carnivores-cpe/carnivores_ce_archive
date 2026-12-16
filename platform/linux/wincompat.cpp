@@ -1507,9 +1507,9 @@ static UINT vk_from_keysym(SDL_Keycode sym)
 /* ================= gamepad (handheld controls) =================
  * The target device has no keyboard/mouse. A controller drives
  * the same Win32 surfaces the code already polls/messages:
- *  - menus (unclipped): sticks/dpad move the virtual cursor,
- *    A = left click, B = right click, X toggles the on-screen
- *    keyboard (typed characters arrive as WM_KEYDOWN/WM_CHAR).
+ *  - menus (unclipped): dpad/stick directions fill arrow keys
+ *    (the menu navigates regions by direction), A = click,
+ *    B = right click.
  *  - gameplay (ClipCursor/relative engaged): right stick and
  *    dpad look (virtual mouse deltas), left stick = WASD with
  *    Shift at full tilt, RT = fire, LT = show/aim (RMB keys),
@@ -1525,9 +1525,8 @@ static bool g_btnPrev[16] = { false };
 static Uint32 g_lastPadMs = 0;
 static Uint32 g_lastEscMs = 0;
 static int g_weaponCycle = 1;
-static bool g_kbActive = false;
-static int g_kbRow = 0, g_kbCol = 0;
-static bool g_kbPrevDir[4] = { false, false, false, false };
+static bool g_rawBtn[16] = { false };
+static bool g_rawBtnPrev[16] = { false };
 static float g_trigBase[2] = { 1.f, 1.f };
 static bool g_trigCalDone = false;
 static int g_trigCalFrames = 0;
@@ -1567,13 +1566,16 @@ static float pad_trigger_norm(int v, int idx)
     float t = (v + 32768.f) / 65535.f;
     if (t < 0.f) t = 0.f;
     if (t > 1.f) t = 1.f;
-    if (!g_trigCalDone) {
-        if (t < g_trigBase[idx]) g_trigBase[idx] = t;
-        float span = 1.f - g_trigBase[idx];
-        t = span > 0.001f ? (t - g_trigBase[idx]) / span : 0.f;
-        if (t < 0.f) t = 0.f;
-        if (t > 1.f) t = 1.f;
-    }
+    // Baseline (rest position) is learned during the first ~120
+    // polls, then FROZEN - but it must keep being SUBTRACTED
+    // afterwards. (An earlier version only subtracted while
+    // calibrating, leaving resting triggers reading 0.5 forever
+    // on 0-based devices: fire/aim buttons stuck on.)
+    if (!g_trigCalDone && t < g_trigBase[idx]) g_trigBase[idx] = t;
+    float span = 1.f - g_trigBase[idx];
+    t = span > 0.001f ? (t - g_trigBase[idx]) / span : 0.f;
+    if (t < 0.f) t = 0.f;
+    if (t > 1.f) t = 1.f;
     return t;
 }
 
@@ -1597,6 +1599,9 @@ static void pad_refresh()
         g_axRT = pad_trigger_norm(SDL_GameControllerGetAxis(g_pad, SDL_CONTROLLER_AXIS_TRIGGERRIGHT), 1);
         for (int i = 0; i < 15; i++)
             g_btn[i] = SDL_GameControllerGetButton(g_pad, (SDL_GameControllerButton)i) != 0;
+        SDL_Joystick* joy = SDL_GameControllerGetJoystick(g_pad);
+        for (int i = 0; i < 16; i++)
+            g_rawBtn[i] = joy && i < SDL_JoystickNumButtons(joy) && SDL_JoystickGetButton(joy, i) != 0;
     } else {
         auto jaxis = [&](int a) -> float {
             return clampf(SDL_JoystickGetAxis(g_joy, a) / 32768.f);
@@ -1611,6 +1616,8 @@ static void pad_refresh()
         int nb = SDL_JoystickNumButtons(g_joy);
         for (int i = 0; i < 15; i++)
             g_btn[i] = i < nb && SDL_JoystickGetButton(g_joy, i) != 0;
+        for (int i = 0; i < 16; i++)
+            g_rawBtn[i] = i < nb && SDL_JoystickGetButton(g_joy, i) != 0;
     }
     if (!g_trigCalDone && ++g_trigCalFrames > 120) g_trigCalDone = true;
 }
@@ -1621,66 +1628,6 @@ static bool pad_released(int b) { return !g_btn[b] && g_btnPrev[b]; }
 static void pad_key_msg(UINT vk, bool down)
 {
     push_msg(down ? WM_KEYDOWN : WM_KEYUP, vk, MAKELPARAM(1, 0));
-}
-
-static const char* g_kbRows[4] = { "1234567890", "QWERTYUIOP", "ASDFGHJKL", "ZXCVBNM" };
-static int kb_row_len(int r) { return r < 4 ? (int)strlen(g_kbRows[r]) : 4; }
-
-static void kb_activate()
-{
-    if (g_kbRow < 4) {
-        const char* row = g_kbRows[g_kbRow];
-        if (g_kbCol >= (int)strlen(row)) return;
-        char ch = row[g_kbCol];
-        UINT vk = (ch >= 'a' && ch <= 'z') ? (UINT)(ch - 'a' + 'A') : (UINT)(unsigned char)ch;
-        pad_key_msg(vk, true);
-        push_msg(WM_CHAR, (WPARAM)(unsigned char)ch, 0);
-        pad_key_msg(vk, false);
-        return;
-    }
-    if (g_kbCol <= 4) { // SPACE (cols 0..4 of the action row span)
-        pad_key_msg(VK_SPACE, true);
-        push_msg(WM_CHAR, (WPARAM)' ', 0);
-        pad_key_msg(VK_SPACE, false);
-    } else if (g_kbCol <= 6) { // DEL
-        pad_key_msg(VK_BACK, true);
-        push_msg(WM_CHAR, 8, 0);
-        pad_key_msg(VK_BACK, false);
-    } else if (g_kbCol <= 8) { // ENTER
-        pad_key_msg(VK_RETURN, true);
-        pad_key_msg(VK_RETURN, false);
-    } else { // EXIT
-        g_kbActive = false;
-    }
-}
-
-static void pad_keyboard()
-{
-    bool dir[4];
-    dir[0] = g_btn[SDL_CONTROLLER_BUTTON_DPAD_UP] || g_axLY < -0.6f;
-    dir[1] = g_btn[SDL_CONTROLLER_BUTTON_DPAD_DOWN] || g_axLY > 0.6f;
-    dir[2] = g_btn[SDL_CONTROLLER_BUTTON_DPAD_LEFT] || g_axLX < -0.6f;
-    dir[3] = g_btn[SDL_CONTROLLER_BUTTON_DPAD_RIGHT] || g_axLX > 0.6f;
-    static Uint32 lastNav = 0;
-    Uint32 now = SDL_GetTicks();
-    int mv = -1;
-    for (int i = 0; i < 4; i++)
-        if (dir[i] && (!g_kbPrevDir[i] || now - lastNav > 170)) { mv = i; break; }
-    for (int i = 0; i < 4; i++) g_kbPrevDir[i] = dir[i];
-    if (mv >= 0) {
-        lastNav = now;
-        if (mv == 0) g_kbRow = (g_kbRow + 4) % 5;
-        else if (mv == 1) g_kbRow = (g_kbRow + 1) % 5;
-        else if (mv == 2) g_kbCol = (g_kbCol + kb_row_len(g_kbRow) - 1) % kb_row_len(g_kbRow);
-        else g_kbCol = (g_kbCol + 1) % kb_row_len(g_kbRow);
-        if (g_kbCol >= kb_row_len(g_kbRow)) g_kbCol = kb_row_len(g_kbRow) - 1;
-    }
-    if (pad_pressed(SDL_CONTROLLER_BUTTON_A)) kb_activate();
-    if (pad_pressed(SDL_CONTROLLER_BUTTON_B)) {
-        pad_key_msg(VK_BACK, true);
-        push_msg(WM_CHAR, 8, 0);
-        pad_key_msg(VK_BACK, false);
-    }
 }
 
 static void poll_gamepad()
@@ -1702,7 +1649,11 @@ static void poll_gamepad()
     // closes the app gracefully (WM_QUIT through the message loop).
     {
         static bool quitLatched = false;
-        bool chord = g_btn[SDL_CONTROLLER_BUTTON_START] && g_btn[SDL_CONTROLLER_BUTTON_BACK];
+        // Mapped buttons first; raw indices cover pads whose
+        // Start/Select are missing from SDL's controller mapping
+        // (evdev standard: 6 = Select/Back, 7 = Start).
+        bool chord = (g_btn[SDL_CONTROLLER_BUTTON_START] || g_rawBtn[7]) &&
+                     (g_btn[SDL_CONTROLLER_BUTTON_BACK] || g_rawBtn[6]);
         if (chord && !quitLatched) {
             quitLatched = true;
             fprintf(stderr, "[PAD] quit chord (Start+Select)\n");
@@ -1711,11 +1662,7 @@ static void poll_gamepad()
         if (!chord) quitLatched = false;
     }
 
-    if (!gameplay && pad_pressed(SDL_CONTROLLER_BUTTON_X)) g_kbActive = !g_kbActive;
-
-    if (g_kbActive && !gameplay) {
-        pad_keyboard();
-    } else if (gameplay) {
+    if (gameplay) {
         float dx = pad_dead(g_axRX) * 1500.f * dt;
         float dy = pad_dead(g_axRY) * 1500.f * dt;
         if (g_btn[SDL_CONTROLLER_BUTTON_DPAD_LEFT]) dx -= 1100.f * dt;
@@ -1787,7 +1734,13 @@ static void poll_gamepad()
                     (double)g_axLT, (double)g_axRT);
         }
     }
+    for (int i = 0; i < 16; i++)
+        if (g_rawBtn[i] && !g_rawBtnPrev[i]) {
+            static bool loggedRaw[16] = { false };
+            if (!loggedRaw[i]) { loggedRaw[i] = true; fprintf(stderr, "[PAD] raw button %d pressed\n", i); }
+        }
     memcpy(g_btnPrev, g_btn, sizeof(g_btn));
+    memcpy(g_rawBtnPrev, g_rawBtn, sizeof(g_rawBtn));
 }
 
 static void pad_fill_keyboard_state(BYTE* st)
@@ -1825,12 +1778,10 @@ static void pad_fill_keyboard_state(BYTE* st)
         if (g_btn[SDL_CONTROLLER_BUTTON_BACK]) setv(VK_TAB);
         /* Directional navigation: the menu code jumps its cursor
          * between regions on arrow edges (see MenuNavMove). */
-        if (!g_kbActive) {
-            if (g_btn[SDL_CONTROLLER_BUTTON_DPAD_UP] || g_axLY < -0.55f) setv(VK_UP);
-            if (g_btn[SDL_CONTROLLER_BUTTON_DPAD_DOWN] || g_axLY > 0.55f) setv(VK_DOWN);
-            if (g_btn[SDL_CONTROLLER_BUTTON_DPAD_LEFT] || g_axLX < -0.55f) setv(VK_LEFT);
-            if (g_btn[SDL_CONTROLLER_BUTTON_DPAD_RIGHT] || g_axLX > 0.55f) setv(VK_RIGHT);
-        }
+        if (g_btn[SDL_CONTROLLER_BUTTON_DPAD_UP] || g_axLY < -0.55f) setv(VK_UP);
+        if (g_btn[SDL_CONTROLLER_BUTTON_DPAD_DOWN] || g_axLY > 0.55f) setv(VK_DOWN);
+        if (g_btn[SDL_CONTROLLER_BUTTON_DPAD_LEFT] || g_axLX < -0.55f) setv(VK_LEFT);
+        if (g_btn[SDL_CONTROLLER_BUTTON_DPAD_RIGHT] || g_axLX > 0.55f) setv(VK_RIGHT);
     }
 }
 
@@ -2574,56 +2525,6 @@ static void write_pixel_rgb(HDC hdc, int x, int y, int r, int g, int b)
     }
 }
 
-/* On-screen keyboard overlay (gamepad text entry), drawn into
- * the window surface right before presentation. Layout mirrors
- * kb_activate(): 4 character rows + action row (SPACE/DEL/
- * ENTER/EXIT spans by column). */
-static void draw_keyboard_overlay(HDC hdc, int fx, int fy, int fw, int fh)
-{
-    if (!g_kbActive || !hdc || !hdc->bits) return;
-    int panelH = fh / 3;
-    int panelY = fy + fh - panelH;
-    int cellW = fw / 10;
-    int cellH = panelH / 5;
-    if (cellW < 8 || cellH < 8) return;
-    for (int y = panelY; y < fy + fh && y < hdc->h; y++)
-        for (int x = fx; x < fx + fw && x < hdc->w; x++)
-            if (y >= 0 && x >= 0)
-                fill_pixel_solid(hdc->bits, hdc->pitch, hdc->bpp, x, y, 24, 24, 28);
-    HFONT oldFont = (HFONT)SelectObject(hdc, CreateFontA(18, 0, 0, 0, 0, 0, 0, 0, ANSI_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, DEFAULT_QUALITY, DEFAULT_PITCH, nullptr));
-    SetBkMode(hdc, TRANSPARENT);
-    static const char* actNames[4] = { "SPACE", "DEL", "ENTER", "EXIT" };
-    static const int actCols[4] = { 0, 5, 7, 9 };
-    static const int actSpans[4] = { 5, 2, 2, 1 };
-    for (int r = 0; r < 5; r++) {
-        int len = (r < 4) ? (int)strlen(g_kbRows[r]) : 4;
-        for (int c = 0; c < len; c++) {
-            int cellX, cellW2;
-            char lab[8];
-            const char* label;
-            if (r < 4) {
-                cellX = fx + c * cellW;
-                cellW2 = cellW;
-                lab[0] = g_kbRows[r][c]; lab[1] = 0;
-                label = lab;
-            } else {
-                cellX = fx + actCols[c] * cellW;
-                cellW2 = actSpans[c] * cellW;
-                label = actNames[c];
-            }
-            bool sel = (r == g_kbRow && c == g_kbCol);
-            int rr = sel ? 170 : 52, gg = sel ? 130 : 56, bb = sel ? 40 : 64;
-            for (int y = panelY + r * cellH + 2; y < panelY + (r + 1) * cellH - 2 && y < hdc->h; y++)
-                for (int x = cellX + 2; x < cellX + cellW2 - 2 && x < hdc->w; x++)
-                    if (x >= 0 && y >= 0)
-                        fill_pixel_solid(hdc->bits, hdc->pitch, hdc->bpp, x, y, rr, gg, bb);
-            SetTextColor(hdc, sel ? 0x000000 : 0xE8E8E8);
-            TextOutA(hdc, cellX + cellW2 / 2 - 6, panelY + r * cellH + cellH / 2 - 9, label, (int)strlen(label));
-        }
-    }
-    if (oldFont) SelectObject(hdc, oldFont);
-}
-
 BOOL BitBlt(HDC hdcDest, int xDest, int yDest, int w, int h, HDC hdcSrc, int xSrc, int ySrc, DWORD)
 {
     if (!hdcDest || !hdcSrc || w <= 0 || h <= 0) return FALSE;
@@ -2653,7 +2554,6 @@ BOOL BitBlt(HDC hdcDest, int xDest, int yDest, int w, int h, HDC hdcSrc, int xSr
                 write_pixel_rgb(hdcDest, ox + xx, oy + yy, r, g, b);
             }
         }
-        if (g_kbActive) draw_keyboard_overlay(hdcDest, ox, oy, dw, dh);
         SDL_UpdateWindowSurface(hdcDest->window);
         return TRUE;
     }
@@ -2668,8 +2568,6 @@ BOOL BitBlt(HDC hdcDest, int xDest, int yDest, int w, int h, HDC hdcSrc, int xSr
             write_pixel_rgb(hdcDest, dx, dy, r, g, b);
         }
     }
-    if (g_kbActive && hdcDest->window)
-        draw_keyboard_overlay(hdcDest, 0, 0, hdcDest->w, hdcDest->h);
     if (hdcDest->window) SDL_UpdateWindowSurface(hdcDest->window);
     return TRUE;
 }
