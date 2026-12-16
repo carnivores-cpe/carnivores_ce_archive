@@ -1659,7 +1659,7 @@ static void poll_gamepad()
         // Mapped buttons first; raw indices cover pads whose
         // Start/Select are missing from SDL's controller mapping
         // (evdev standard: 6 = Select/Back, 7 = Start).
-        bool chord = (g_btn[SDL_CONTROLLER_BUTTON_START] || g_rawBtn[9]) &&
+        bool chord = (g_btn[SDL_CONTROLLER_BUTTON_START] || g_btn[SDL_CONTROLLER_BUTTON_GUIDE]) &&
                      (g_btn[SDL_CONTROLLER_BUTTON_BACK] || g_rawBtn[8]);
         if (chord && !quitLatched) {
             quitLatched = true;
@@ -1693,8 +1693,8 @@ static void poll_gamepad()
         }
         {
             // Esc (exit dialog): Start (mapped or raw evdev 7).
-            bool escNow = g_btn[SDL_CONTROLLER_BUTTON_START] || g_rawBtn[9];
-            bool escPrev = g_btnPrev[SDL_CONTROLLER_BUTTON_START] || g_rawBtnPrev[9];
+            bool escNow = g_btn[SDL_CONTROLLER_BUTTON_START] || g_btn[SDL_CONTROLLER_BUTTON_GUIDE];
+            bool escPrev = g_btnPrev[SDL_CONTROLLER_BUTTON_START] || g_btnPrev[SDL_CONTROLLER_BUTTON_GUIDE];
             if (escNow && !escPrev) { pad_key_msg(VK_ESCAPE, true); g_lastEscMs = now; }
             if (!escNow && escPrev) pad_key_msg(VK_ESCAPE, false);
             // Tab (map): X button (mapped or raw index 2).
@@ -1781,7 +1781,7 @@ static void pad_fill_keyboard_state(BYTE* st)
         if (g_btn[SDL_CONTROLLER_BUTTON_X] || g_rawBtn[2]) setv(VK_TAB); // X = map (poll echo)
         if (g_axRT > 0.35f) setv(VK_LBUTTON); // R2 = fire
         if (g_axLT > 0.35f) setv(VK_RBUTTON); // L2 = draw/stow + aim
-        if (g_btn[SDL_CONTROLLER_BUTTON_START] || g_rawBtn[9]) setv(VK_ESCAPE);
+        if (g_btn[SDL_CONTROLLER_BUTTON_START] || g_btn[SDL_CONTROLLER_BUTTON_GUIDE]) setv(VK_ESCAPE);
         if (g_btn[SDL_CONTROLLER_BUTTON_BACK] || g_rawBtn[6]) setv(VK_TAB);
     } else {
         // Confirm = south button; in raw-joystick fallback some
@@ -1791,7 +1791,7 @@ static void pad_fill_keyboard_state(BYTE* st)
                        (!g_pad && g_joy && g_btn[SDL_CONTROLLER_BUTTON_B]);
         if (confirm) setv(VK_LBUTTON);
         if (g_btn[SDL_CONTROLLER_BUTTON_B] || g_axLT > 0.35f) setv(VK_RBUTTON);
-        if (g_btn[SDL_CONTROLLER_BUTTON_START] || g_rawBtn[9] || g_btn[SDL_CONTROLLER_BUTTON_Y]) setv(VK_RETURN);
+        if (g_btn[SDL_CONTROLLER_BUTTON_START] || g_btn[SDL_CONTROLLER_BUTTON_GUIDE] || g_btn[SDL_CONTROLLER_BUTTON_Y]) setv(VK_RETURN);
         if (g_btn[SDL_CONTROLLER_BUTTON_BACK]) setv(VK_TAB);
         if (g_btn[SDL_CONTROLLER_BUTTON_LEFTSHOULDER] || (!g_pad && g_joy && g_rawBtn[4])) setv(VK_PRIOR);
         if (g_btn[SDL_CONTROLLER_BUTTON_RIGHTSHOULDER] || (!g_pad && g_joy && g_rawBtn[5])) setv(VK_NEXT);
