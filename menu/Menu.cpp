@@ -1464,12 +1464,106 @@ void DrawMenuRegistry()
 
 
 /*
+Directional menu navigation (gamepad d-pad/stick or arrow keys):
+find the neighbouring clickable region of the current hover id
+in the 400x300 id-map and warp the cursor onto its centre, so
+the regular hover/click handling applies unchanged.
+*/
+static bool MenuNavMove(int dx, int dy)
+{
+	static int mnx[256], mxx[256], mny[256], mxy[256], cnt[256];
+	for (int i = 0; i < 256; i++) { mnx[i] = 400; mny[i] = 300; mxx[i] = -1; mxy[i] = -1; cnt[i] = 0; }
+	for (int y = 0; y < 300; y++)
+		for (int x = 0; x < 400; x++) {
+			uint8_t id = g_MenuItem.m_Image_Map[x + y * 400];
+			if (!id) continue;
+			if (x < mnx[id]) mnx[id] = x;
+			if (x > mxx[id]) mxx[id] = x;
+			if (y < mny[id]) mny[id] = y;
+			if (y > mxy[id]) mxy[id] = y;
+			cnt[id]++;
+		}
+	int ccx = g_CursorPos.x / 2, ccy = g_CursorPos.y / 2;
+	if (ccx < 0) ccx = 0; if (ccx > 399) ccx = 399;
+	if (ccy < 0) ccy = 0; if (ccy > 299) ccy = 299;
+	uint8_t curId = g_MenuItem.GetID(ccx, ccy);
+	int curCx = ccx, curCy = ccy;
+	if (curId && cnt[curId] > 0) {
+		curCx = (mnx[curId] + mxx[curId]) / 2;
+		curCy = (mny[curId] + mxy[curId]) / 2;
+	}
+	int bestId = -1, bestScore = 0x7fffffff;
+	for (int id = 1; id < 256; id++) {
+		if (!cnt[id] || id == curId) continue;
+		int cx = (mnx[id] + mxx[id]) / 2;
+		int cy = (mny[id] + mxy[id]) / 2;
+		int vx = cx - curCx, vy = cy - curCy;
+		if (dx > 0 && vx <= 0) continue;
+		if (dx < 0 && vx >= 0) continue;
+		if (dy > 0 && vy <= 0) continue;
+		if (dy < 0 && vy >= 0) continue;
+		int primary = dx ? (vx < 0 ? -vx : vx) : (vy < 0 ? -vy : vy);
+		int perp = dx ? (vy < 0 ? -vy : vy) : (vx < 0 ? -vx : vx);
+		int score = primary * 4 + perp * perp / 8 + perp;
+		if (score < bestScore) { bestScore = score; bestId = id; }
+	}
+	if (bestId < 0) return false;
+	// g_CursorPos is in 800x600 space (map coords x2): centre of
+	// the region in that space is mn+mx (+1 to land mid-block).
+	g_CursorPos.x = mnx[bestId] + mxx[bestId] + 1;
+	g_CursorPos.y = mny[bestId] + mxy[bestId] + 1;
+	if (g_CursorPos.x < 0) g_CursorPos.x = 0;
+	if (g_CursorPos.x > 799) g_CursorPos.x = 799;
+	if (g_CursorPos.y < 0) g_CursorPos.y = 0;
+	if (g_CursorPos.y > 599) g_CursorPos.y = 599;
+	POINT pt = { g_CursorPos.x, g_CursorPos.y };
+	ClientToScreen(hwndMain, &pt);
+	SetCursorPos(pt.x, pt.y);
+	return true;
+}
+
+/*
 Keyboard and Mouse handling for menus
 NOTE: Could move these to individual functions if a state machine is confusing
 */
 void MenuEventInput(int32_t menu)
 {
 	if (!g_KeyboardUsed) return;
+
+	// Directional navigation (d-pad/stick/arrows): jump the
+	// cursor to the neighbouring menu region. Holding confirm
+	// + Left/Right scrubs option sliders instead of jumping.
+	{
+		static bool prevKey[4] = { false, false, false, false };
+		static int heldDir = -1;
+		static int64_t lastNavMs = 0;
+		const int vkTab[4] = { VK_UP, VK_DOWN, VK_LEFT, VK_RIGHT };
+		const int navDx[4] = { 0, 0, -1, 1 };
+		const int navDy[4] = { -1, 1, 0, 0 };
+		int64_t now = Timer::GetTime();
+		int dir = -1;
+		for (int i = 0; i < 4; i++) {
+			bool down = (g_KeyboardState[vkTab[i]] & 128) != 0;
+			if (down && !prevKey[i]) dir = i;
+			else if (down && heldDir == i && now - lastNavMs > 170) dir = i;
+			prevKey[i] = down;
+			if (!down && heldDir == i) heldDir = -1;
+		}
+		if (dir >= 0) {
+			heldDir = dir;
+			lastNavMs = now;
+			if ((dir == 2 || dir == 3) && (g_KeyboardState[VK_LBUTTON] & 128)) {
+				g_CursorPos.x += navDx[dir] * 12;
+				if (g_CursorPos.x < 0) g_CursorPos.x = 0;
+				if (g_CursorPos.x > 799) g_CursorPos.x = 799;
+				POINT pt = { g_CursorPos.x, g_CursorPos.y };
+				ClientToScreen(hwndMain, &pt);
+				SetCursorPos(pt.x, pt.y);
+			} else if (MenuNavMove(navDx[dir], navDy[dir])) {
+				MenuSoundMove();
+			}
+		}
+	}
 
 	uint8_t id = g_MenuItem.GetID(g_CursorPos.x / 2, g_CursorPos.y / 2);
 

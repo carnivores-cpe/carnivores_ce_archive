@@ -1429,6 +1429,9 @@ HWND GetActiveWindow(void)
          * enough proxy for the menu/engine focus checks. */
         else if (SDL_GetKeyboardFocus() == g_mainWindow) result = g_mainWindow;
         else if (flags & SDL_WINDOW_MOUSE_FOCUS) result = g_mainWindow;
+        /* Fullscreen single-window apps (handheld KMSDRM) may not
+         * report focus flags; the fullscreen window owns input. */
+        else if (flags & (SDL_WINDOW_FULLSCREEN | SDL_WINDOW_FULLSCREEN_DESKTOP)) result = g_mainWindow;
     }
     return result;
 }
@@ -1733,22 +1736,13 @@ static void poll_gamepad()
         if (pad_pressed(SDL_CONTROLLER_BUTTON_LEFTSHOULDER)) { g_weaponCycle = (g_weaponCycle + 4) % 6 + 1; pad_key_msg((UINT)('0' + g_weaponCycle), true); }
         if (pad_released(SDL_CONTROLLER_BUTTON_LEFTSHOULDER)) pad_key_msg((UINT)('0' + g_weaponCycle), false);
     } else {
-        float vx = pad_dead(g_axLX) + pad_dead(g_axRX);
-        float vy = pad_dead(g_axLY) + pad_dead(g_axRY);
-        if (g_btn[SDL_CONTROLLER_BUTTON_DPAD_LEFT]) vx -= 0.7f;
-        if (g_btn[SDL_CONTROLLER_BUTTON_DPAD_RIGHT]) vx += 0.7f;
-        if (g_btn[SDL_CONTROLLER_BUTTON_DPAD_UP]) vy -= 0.7f;
-        if (g_btn[SDL_CONTROLLER_BUTTON_DPAD_DOWN]) vy += 0.7f;
-        if (vx != 0.f || vy != 0.f) {
-            if (!g_virtInit) { g_virtX = 512; g_virtY = 384; g_virtInit = true; }
-            g_virtX += (int)(vx * 950.f * dt);
-            g_virtY += (int)(vy * 950.f * dt);
-            if (g_virtX < 0) g_virtX = 0;
-            if (g_virtY < 0) g_virtY = 0;
-            if (g_virtX > 1023) g_virtX = 1023;
-            if (g_virtY > 767) g_virtY = 767;
-            push_msg(WM_MOUSEMOVE, 0, make_mouse_lparam(g_virtX, g_virtY), g_virtX, g_virtY);
-        }
+        /* Menu mode: sticks/dpad navigate discretely via arrow
+         * VK polls (pad_fill_keyboard_state) and the menu warps
+         * the cursor onto the neighbouring item - no free cursor
+         * velocity here, it would fight the discrete navigation.
+         * (The virtual cursor still tracks SetCursorPos warps
+         * from the menu's own navigation.) */
+        (void)dt;
         if (pad_pressed(SDL_CONTROLLER_BUTTON_A))
             push_msg(WM_LBUTTONDOWN, MK_LBUTTON, make_mouse_lparam(g_virtX, g_virtY), g_virtX, g_virtY);
         if (pad_released(SDL_CONTROLLER_BUTTON_A))
@@ -1789,6 +1783,14 @@ static void pad_fill_keyboard_state(BYTE* st)
         if (g_btn[SDL_CONTROLLER_BUTTON_B] || g_axLT > 0.35f) setv(VK_RBUTTON);
         if (g_btn[SDL_CONTROLLER_BUTTON_START] || g_btn[SDL_CONTROLLER_BUTTON_Y]) setv(VK_RETURN);
         if (g_btn[SDL_CONTROLLER_BUTTON_BACK]) setv(VK_TAB);
+        /* Directional navigation: the menu code jumps its cursor
+         * between regions on arrow edges (see MenuNavMove). */
+        if (!g_kbActive) {
+            if (g_btn[SDL_CONTROLLER_BUTTON_DPAD_UP] || g_axLY < -0.55f) setv(VK_UP);
+            if (g_btn[SDL_CONTROLLER_BUTTON_DPAD_DOWN] || g_axLY > 0.55f) setv(VK_DOWN);
+            if (g_btn[SDL_CONTROLLER_BUTTON_DPAD_LEFT] || g_axLX < -0.55f) setv(VK_LEFT);
+            if (g_btn[SDL_CONTROLLER_BUTTON_DPAD_RIGHT] || g_axLX > 0.55f) setv(VK_RIGHT);
+        }
     }
 }
 
