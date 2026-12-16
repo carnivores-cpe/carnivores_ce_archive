@@ -82,7 +82,11 @@ int LaunchProcess(const std::string& exe_name, std::string cmd_line)
 
 	ShowWindow(hwndMain, SW_MINIMIZE);
 	EnableWindow(hwndMain, false);
+#ifdef _linux
+	Audio_Shutdown(); // release the audio device so the game can open it
+#else
 	AudioStop(); // silence menu ambient while the game runs
+#endif
 
 	// Create the process
 	BOOL result = CreateProcess(exe_name.c_str(), const_cast<char*>(cmd_line.c_str()),
@@ -103,6 +107,11 @@ int LaunchProcess(const std::string& exe_name, std::string cmd_line)
 		if (!result) {
 			EnableWindow(hwndMain, true);
 			ShowWindow(hwndMain, SW_RESTORE);
+#ifdef _linux
+			InitAudioSystem(hwndMain, NULL, 0);
+			if (g_MenuSound_Ambient.m_Data)
+				SetAmbient((int)g_MenuSound_Ambient.m_Length, (short int*)g_MenuSound_Ambient.m_Data, 256);
+#endif
 			return (int)GetLastError();
 		}
 	}
@@ -112,7 +121,12 @@ int LaunchProcess(const std::string& exe_name, std::string cmd_line)
 
 	EnableWindow(hwndMain, true);
 	ShowWindow(hwndMain, SW_RESTORE);
+#ifdef _linux
+	// Reopen the audio device now that the game released it.
+	InitAudioSystem(hwndMain, NULL, 0);
+#else
 	Audio_Restore();
+#endif
 	if (g_MenuSound_Ambient.m_Data)
 		SetAmbient((int)g_MenuSound_Ambient.m_Length, (short int*)g_MenuSound_Ambient.m_Data, 256);
 
