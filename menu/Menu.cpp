@@ -1487,47 +1487,74 @@ the regular hover/click handling applies unchanged.
 */
 static bool MenuNavMove(int dx, int dy)
 {
-	static int mnx[256], mxx[256], mny[256], mxy[256], cnt[256];
-	for (int i = 0; i < 256; i++) { mnx[i] = 400; mny[i] = 300; mxx[i] = -1; mxy[i] = -1; cnt[i] = 0; }
-	for (int y = 0; y < 300; y++)
-		for (int x = 0; x < 400; x++) {
-			uint8_t id = g_MenuItem.m_Image_Map[x + y * 400];
-			if (!id) continue;
-			if (x < mnx[id]) mnx[id] = x;
-			if (x > mxx[id]) mxx[id] = x;
-			if (y < mny[id]) mny[id] = y;
-			if (y > mxy[id]) mxy[id] = y;
-			cnt[id]++;
+	// Candidate targets in 800x600 cursor space: id-map region
+	// centres plus per-state rect rows (hunt columns / option
+	// rows / profile list), which are rect-hit-tested in the
+	// input handlers rather than being id-map regions.
+	struct NavPt { int x, y; };
+	static NavPt pts[512];
+	int npts = 0;
+	auto addPt = [&](int x, int y) {
+		for (int i = 0; i < npts; i++) {
+			int ddx = pts[i].x - x, ddy = pts[i].y - y;
+			if (ddx * ddx + ddy * ddy < 36) return; // <6px apart: duplicate
 		}
-	int ccx = g_CursorPos.x / 2, ccy = g_CursorPos.y / 2;
-	if (ccx < 0) ccx = 0; if (ccx > 399) ccx = 399;
-	if (ccy < 0) ccy = 0; if (ccy > 299) ccy = 299;
-	uint8_t curId = g_MenuItem.GetID(ccx, ccy);
-	int curCx = ccx, curCy = ccy;
-	if (curId && cnt[curId] > 0) {
-		curCx = (mnx[curId] + mxx[curId]) / 2;
-		curCy = (mny[curId] + mxy[curId]) / 2;
+		if (npts < 512) { pts[npts].x = x; pts[npts].y = y; npts++; }
+	};
+	// (a) id-map regions (buttons, radios)
+	{
+		static int mnx[256], mxx[256], mny[256], mxy[256], cnt[256];
+		for (int i = 0; i < 256; i++) { mnx[i] = 400; mny[i] = 300; mxx[i] = -1; mxy[i] = -1; cnt[i] = 0; }
+		for (int y = 0; y < 300; y++)
+			for (int x = 0; x < 400; x++) {
+				uint8_t id = g_MenuItem.m_Image_Map[x + y * 400];
+				if (!id) continue;
+				if (x < mnx[id]) mnx[id] = x;
+				if (x > mxx[id]) mxx[id] = x;
+				if (y < mny[id]) mny[id] = y;
+				if (y > mxy[id]) mxy[id] = y;
+				cnt[id]++;
+			}
+		for (int id = 1; id < 256; id++)
+			if (cnt[id] > 0)
+				addPt(mnx[id] + mxx[id] + 1, mny[id] + mxy[id] + 1);
 	}
-	int bestId = -1, bestScore = 0x7fffffff;
-	for (int id = 1; id < 256; id++) {
-		if (!cnt[id] || id == curId) continue;
-		int cx = (mnx[id] + mxx[id]) / 2;
-		int cy = (mny[id] + mxy[id]) / 2;
-		int vx = cx - curCx, vy = cy - curCy;
-		if (dx > 0 && vx <= 0) continue;
-		if (dx < 0 && vx >= 0) continue;
-		if (dy > 0 && vy <= 0) continue;
-		if (dy < 0 && vy >= 0) continue;
+	// (b) rect rows per state (same layout math as the draw code)
+	if (g_MenuState == MENU_HUNT) {
+		for (int m = 0; m < 4; m++) {
+			MenuSet& ms = MenuHunt[m];
+			int rows = (m == 0) ? (int)min(g_AreaInfo.size(), (size_t)10) : (int)ms.Item.size();
+			for (int i = 0; i < rows; i++)
+				addPt((ms.Rect.left + ms.Rect.right) / 2, ms.Rect.top + 16 * i + 8);
+		}
+	} else if (g_MenuState == MENU_OPTIONS) {
+		for (int m = 0; m < OPT_MAX; m++) {
+			MenuSet& ms = MenuOptions[m];
+			for (size_t i = 0; i < ms.Item.size(); i++)
+				addPt((ms.Rect.left + ms.Rect.right) / 2, (int)ms.y0 + 22 * (int)i + 11);
+		}
+	} else if (g_MenuState == MENU_REGISTER) {
+		for (int i = 0; i < 7; i++)
+			addPt(358, 368 + 16 * i + 8);
+	}
+	if (!npts) return false;
+	// Directional pick from the current cursor position.
+	int curX = g_CursorPos.x, curY = g_CursorPos.y;
+	int best = -1, bestScore = 0x7fffffff;
+	for (int i = 0; i < npts; i++) {
+		int vx = pts[i].x - curX, vy = pts[i].y - curY;
+		if (dx > 0 && vx <= 2) continue;
+		if (dx < 0 && vx >= -2) continue;
+		if (dy > 0 && vy <= 2) continue;
+		if (dy < 0 && vy >= -2) continue;
 		int primary = dx ? (vx < 0 ? -vx : vx) : (vy < 0 ? -vy : vy);
 		int perp = dx ? (vy < 0 ? -vy : vy) : (vx < 0 ? -vx : vx);
 		int score = primary * 4 + perp * perp / 8 + perp;
-		if (score < bestScore) { bestScore = score; bestId = id; }
+		if (score < bestScore) { bestScore = score; best = i; }
 	}
-	if (bestId < 0) return false;
-	// g_CursorPos is in 800x600 space (map coords x2): centre of
-	// the region in that space is mn+mx (+1 to land mid-block).
-	g_CursorPos.x = mnx[bestId] + mxx[bestId] + 1;
-	g_CursorPos.y = mny[bestId] + mxy[bestId] + 1;
+	if (best < 0) return false;
+	g_CursorPos.x = pts[best].x;
+	g_CursorPos.y = pts[best].y;
 	if (g_CursorPos.x < 0) g_CursorPos.x = 0;
 	if (g_CursorPos.x > 799) g_CursorPos.x = 799;
 	if (g_CursorPos.y < 0) g_CursorPos.y = 0;

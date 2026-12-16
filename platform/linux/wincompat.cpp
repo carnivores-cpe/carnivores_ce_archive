@@ -1685,10 +1685,18 @@ static void poll_gamepad()
             if (g_virtY > maxY) g_virtY = maxY;
             push_msg(WM_MOUSEMOVE, 0, make_mouse_lparam(g_virtX, g_virtY), g_virtX, g_virtY);
         }
-        if (pad_pressed(SDL_CONTROLLER_BUTTON_START)) { pad_key_msg(VK_ESCAPE, true); g_lastEscMs = now; }
-        if (pad_released(SDL_CONTROLLER_BUTTON_START)) pad_key_msg(VK_ESCAPE, false);
-        if (pad_pressed(SDL_CONTROLLER_BUTTON_BACK)) pad_key_msg(VK_TAB, true);
-        if (pad_released(SDL_CONTROLLER_BUTTON_BACK)) pad_key_msg(VK_TAB, false);
+        {
+            // Esc (exit dialog) and Tab (map): mapped buttons or
+            // raw evdev indices 7/6 when the SDL mapping lacks them.
+            bool escNow = g_btn[SDL_CONTROLLER_BUTTON_START] || g_rawBtn[7];
+            bool escPrev = g_btnPrev[SDL_CONTROLLER_BUTTON_START] || g_rawBtnPrev[7];
+            if (escNow && !escPrev) { pad_key_msg(VK_ESCAPE, true); g_lastEscMs = now; }
+            if (!escNow && escPrev) pad_key_msg(VK_ESCAPE, false);
+            bool tabNow = g_btn[SDL_CONTROLLER_BUTTON_BACK] || g_rawBtn[6];
+            bool tabPrev = g_btnPrev[SDL_CONTROLLER_BUTTON_BACK] || g_rawBtnPrev[6];
+            if (tabNow && !tabPrev) pad_key_msg(VK_TAB, true);
+            if (!tabNow && tabPrev) pad_key_msg(VK_TAB, false);
+        }
         if (pad_pressed(SDL_CONTROLLER_BUTTON_A)) pad_key_msg(VK_RETURN, true);
         if (pad_released(SDL_CONTROLLER_BUTTON_A)) pad_key_msg(VK_RETURN, false);
         if (pad_pressed(SDL_CONTROLLER_BUTTON_B)) pad_key_msg('N', true);
@@ -1764,8 +1772,8 @@ static void pad_fill_keyboard_state(BYTE* st)
         if (g_btn[SDL_CONTROLLER_BUTTON_Y]) setv('B');
         if (g_axRT > 0.35f) setv(VK_LBUTTON);
         if (g_axLT > 0.35f) setv(VK_RBUTTON);
-        if (g_btn[SDL_CONTROLLER_BUTTON_START]) setv(VK_ESCAPE);
-        if (g_btn[SDL_CONTROLLER_BUTTON_BACK]) setv(VK_TAB);
+        if (g_btn[SDL_CONTROLLER_BUTTON_START] || g_rawBtn[7]) setv(VK_ESCAPE);
+        if (g_btn[SDL_CONTROLLER_BUTTON_BACK] || g_rawBtn[6]) setv(VK_TAB);
     } else {
         // Confirm = south button; in raw-joystick fallback some
         // pads report south/east swapped, so east also confirms
@@ -1774,7 +1782,7 @@ static void pad_fill_keyboard_state(BYTE* st)
                        (!g_pad && g_joy && g_btn[SDL_CONTROLLER_BUTTON_B]);
         if (confirm) setv(VK_LBUTTON);
         if (g_btn[SDL_CONTROLLER_BUTTON_B] || g_axLT > 0.35f) setv(VK_RBUTTON);
-        if (g_btn[SDL_CONTROLLER_BUTTON_START] || g_btn[SDL_CONTROLLER_BUTTON_Y]) setv(VK_RETURN);
+        if (g_btn[SDL_CONTROLLER_BUTTON_START] || g_rawBtn[7] || g_btn[SDL_CONTROLLER_BUTTON_Y]) setv(VK_RETURN);
         if (g_btn[SDL_CONTROLLER_BUTTON_BACK]) setv(VK_TAB);
         /* Directional navigation: the menu code jumps its cursor
          * between regions on arrow edges (see MenuNavMove). */

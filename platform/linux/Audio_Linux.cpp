@@ -52,6 +52,8 @@ typedef struct ALCcontext ALCcontext;
 #define AL_TRUE 1
 /* AL_FALSE is 0 */
 
+#define ALC_DEVICE_SPECIFIER 0x1005
+typedef const char* (*ALC_APIENTRY_pfn_ALCGETSTRING)(ALCdevice*, ALenum);
 typedef ALCdevice* (*ALC_APIENTRY_pfn_ALCOPENDEVICE)(const char*);
 typedef ALboolean (*ALC_APIENTRY_pfn_ALCCLOSEDEVICE)(ALCdevice*);
 typedef ALCcontext* (*ALC_APIENTRY_pfn_ALCCREATECONTEXT)(ALCdevice*, const ALint*);
@@ -97,6 +99,7 @@ static AL_APIENTRY_pfn_ALLISTENERFV p_alListenerfv = nullptr;
 static AL_APIENTRY_pfn_ALDISTANCEMODEL p_alDistanceModel = nullptr;
 static AL_APIENTRY_pfn_ALGETERROR p_alGetError = nullptr;
 
+static ALC_APIENTRY_pfn_ALCGETSTRING p_alcGetString = nullptr;
 static ALCdevice* g_dev = nullptr;
 static ALCcontext* g_ctx = nullptr;
 static bool g_audioActive = false;
@@ -142,6 +145,7 @@ static bool load_openal()
     }
     if (!g_alLib) return false;
     p_alcOpenDevice = (ALC_APIENTRY_pfn_ALCOPENDEVICE)dlsym(g_alLib, "alcOpenDevice");
+    p_alcGetString = (ALC_APIENTRY_pfn_ALCGETSTRING)dlsym(g_alLib, "alcGetString");
     p_alcCloseDevice = (ALC_APIENTRY_pfn_ALCCLOSEDEVICE)dlsym(g_alLib, "alcCloseDevice");
     p_alcCreateContext = (ALC_APIENTRY_pfn_ALCCREATECONTEXT)dlsym(g_alLib, "alcCreateContext");
     p_alcMakeContextCurrent = (ALC_APIENTRY_pfn_ALCMAKECONTEXTCURRENT)dlsym(g_alLib, "alcMakeContextCurrent");
@@ -281,16 +285,35 @@ void WINAPI InitAudioSystem(HWND, HANDLE hlog, int)
         g_audioActive = false;
         return;
     }
-    g_dev = p_alcOpenDevice(nullptr);
-    if (!g_dev) { fprintf(stderr, "[DIAG][AUDIO] alcOpenDevice failed; running silent\n"); return; }
-    g_ctx = p_alcCreateContext(g_dev, nullptr);
-    if (!g_ctx || !p_alcMakeContextCurrent(g_ctx)) {
-        fprintf(stderr, "[DIAG][AUDIO] alcCreateContext failed; running silent\n");
-        if (g_ctx) p_alcDestroyContext(g_ctx);
-        p_alcCloseDevice(g_dev);
-        g_ctx = nullptr; g_dev = nullptr;
-        return;
+    // OpenAL device selection: the default device may be busy
+    // (e.g. the launcher menu keeps its own context open while
+    // the game runs - on exclusive ALSA devices the second open
+    // fails and the hunt would be silent). Try named backends
+    // that allow concurrent clients before giving up.
+    {
+        static const char* devNames[] = { nullptr, "pulse", "pipewire", "alsa", "default" };
+        for (int di = 0; di < 5 && !g_dev; di++) {
+            ALCdevice* dev = p_alcOpenDevice(devNames[di]);
+            if (!dev) {
+                fprintf(stderr, "[DIAG][AUDIO] alcOpenDevice(%s) failed\n", devNames[di] ? devNames[di] : "<default>");
+                continue;
+            }
+            ALCcontext* ctx = p_alcCreateContext(dev, nullptr);
+            if (!ctx || !p_alcMakeContextCurrent(ctx)) {
+                fprintf(stderr, "[DIAG][AUDIO] alcCreateContext(%s) failed\n", devNames[di] ? devNames[di] : "<default>");
+                if (ctx) p_alcDestroyContext(ctx);
+                p_alcCloseDevice(dev);
+                continue;
+            }
+            g_dev = dev;
+            g_ctx = ctx;
+            if (p_alcGetString) {
+                const char* spec = p_alcGetString(dev, ALC_DEVICE_SPECIFIER);
+                fprintf(stderr, "[DIAG][AUDIO] device: %s\n", spec ? spec : "?");
+            }
+        }
     }
+    if (!g_dev) { fprintf(stderr, "[DIAG][AUDIO] no audio device available; running silent\n"); return; }
     /* Manual distance curve (dist_attenuation); no OpenAL model. */
     if (p_alDistanceModel) p_alDistanceModel(AL_NONE);
 
